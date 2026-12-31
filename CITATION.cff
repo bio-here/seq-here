@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: Cite this software release if you used seq-here 0.2.0 as a command-line tool or Rust library.
+type: software
+title: seq-here
+authors:
+  - family-names: Lau
+    given-names: Zhixia
+version: "0.2.0"
+date-released: 2026-12-31
+commit: 586ded372bc507ad44bafec613fe18ceb416ba26
+repository-code: https://github.com/bio-here/seq-here
+repository: https://crates.io/crates/seq-here/0.2.0
+repository-artifact: https://github.com/bio-here/seq-here/releases/tag/v0.2.0
+url: https://github.com/bio-here/seq-here/releases/tag/v0.2.0
+abstract: >-
+  Command-line tool and Rust library for local file reports, byte-for-byte
+  concatenation and extraction, maintained by Bio-Here.
+license: MIT

@@ -165,6 +165,12 @@ transaction. `utils::MultiFormatWriter::new` is a low-level exception: it return
 `io::Result<Self>` and exposes a live new file, not a staged output. The caller
 owns subsequent writes and flushing.
 
+## Cite seq-here
+
+Lau, Z. (2026). *seq-here* (Version 0.2.0) [Computer software]. Bio-Here. [Release v0.2.0](https://github.com/bio-here/seq-here/releases/tag/v0.2.0).
+
+Use the [citation file](CITATION.cff) or [download BibTeX](https://bio-here.github.io/citation#seq-here). For the Rust library, cite the `seq-here` version in your project’s `Cargo.lock`.
+
 ## Contributing and license
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and the [MIT License](LICENSE).
