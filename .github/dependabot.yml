@@ -1,0 +1,29 @@
+version: 2
+updates:
+  - package-ecosystem: "cargo"
+    directory: "/"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Shanghai"
+    open-pull-requests-limit: 1
+    groups:
+      rust-patches:
+        update-types: ["patch"]
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Shanghai"
+    open-pull-requests-limit: 1
+    # Both tool workflows must move to the same reviewed SHA together.
+    ignore:
+      - dependency-name: "bio-here/.github*"
+    groups:
+      action-updates:
+        update-types: ["minor", "patch"]

@@ -1,26 +1,15 @@
-# Contributing Guide
+# Contributing to seq-here · 参与贡献
 
-Thank you for considering contributing to the seq-here project! Here's a simple step-by-step guide:
+English and Chinese are welcome. Follow the [Bio-Here contribution guide](https://github.com/bio-here/.github/blob/main/CONTRIBUTING.md) for privacy and review guidelines. Use small, invented text files in reports. Do not attach research data or credentials. Report security concerns privately.
 
-## Contribution Process
+欢迎用中文或英文反馈。请用虚构文本复现问题，勿上传研究数据或凭据，安全问题请私下反馈。
 
-1. **Fork this repository** - Click the "Fork" button at the top right of GitHub
-2. **Clone your fork** - `git clone https://github.com/your-username/seq-here.git`
-3. **Switch to the dev branch** - `git checkout dev` (all development must be based on the dev branch)
-4. **Create a feature branch** - `git checkout -b feature/your-feature-name`
-5. **Make changes** - Write code and commit your changes
-6. **Push to your repository** - `git push origin feature/your-feature-name`
-7. **Create a Pull Request** - Make sure your target is the **`dev` branch** of the original repository
+## Submit a change
 
-## Guidelines
+1. Create a branch from `dev` in your fork. Open a pull request against `bio-here/seq-here:dev`, not `main`.
+2. Explain the file operation you need and what the CLI or Rust caller should observe. For a new interface, describe the consumer that needs it.
+3. Add a focused test for changed behavior. For output changes, check file contents and what happens when the destination already exists.
+4. Run `cargo test --locked` and `cargo doc --locked --no-deps`. For dependency changes, also run `cargo +1.85.0 test --locked` if available. List checks you skipped.
+5. Describe any change to file handling, CLI flags or public APIs in the pull request. Update the relevant examples and migration notes.
 
-- **Always develop based on the dev branch**, do not submit PRs directly to the main branch
-- Maintain consistent code style
-- Add tests and documentation when necessary
-- Clearly describe your changes and purpose in your PR description
-
-## Review Process
-
-Maintainers will review your PR and may suggest modifications. Once approved, your changes will be merged into the `dev` branch and incorporated into the main branch during the next release.
-
-Thank you for your contribution!
+从 `dev` 创建分支，PR 也指向 `dev`。请说明实际使用场景、兼容性影响、测试结果及未执行的检查。涉及文件写入时，请验证已有输出不会被意外覆盖。
