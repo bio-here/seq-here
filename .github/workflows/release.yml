@@ -1,0 +1,51 @@
+name: Release rehearsal and draft
+
+on:
+  push:
+    branches: [dev]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository_owner == 'bio-here' && github.event.deleted != true
+    permissions:
+      contents: read
+    uses: bio-here/.github/.github/workflows/rust-release.yml@3e322a5233765359fdb96dac5674b624b3c76d05
+
+  draft:
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.created == true && github.event.deleted == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-kit
+          path: kit
+      - name: Verify tag and assets, then create a draft only
+        working-directory: kit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" = "$GITHUB_SHA"
+          grep -Fq "$GITHUB_SHA" NOTES.md
+          sha256sum --strict -c SHA256SUMS
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            echo 'A release or draft already exists. Review it without overwriting its files.' >&2
+            exit 1
+          fi
+          gh release create "$TAG" --repo "$GH_REPO" --draft --verify-tag \
+            --title "${GH_REPO#*/} $TAG" --notes-file NOTES.md \
+            ./*.zip ./*.tar.gz SHA256SUMS
