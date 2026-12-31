@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (unreleased)
+## 0.2.0
 
 These changes are relative to [0.1.0](https://github.com/bio-here/seq-here/releases/tag/v_0.1.0). The published 0.1.0 binaries do not include them.
 

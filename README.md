@@ -3,8 +3,9 @@
 [Bio-Here](https://github.com/bio-here/bio-here) · [Guide](https://bio-here.github.io/project/seq-here) · [Releases](https://github.com/bio-here/seq-here/releases) · [crates.io](https://crates.io/crates/seq-here) · [Rust API](https://docs.rs/seq-here)
 
 A Rust library and CLI for file reports, byte-for-byte concatenation and extraction.
-These instructions describe **this checkout**, not necessarily the version on
-crates.io or docs.rs. Build from the repository root with stable Rust:
+This guide covers **seq-here 0.2.0**. Run `seq-here --version` before using these examples. If you use 0.1.0, read the [CSV and file safety changes](CHANGELOG.md) first.
+
+Build from the repository root with stable Rust:
 
 ```sh
 rustup run stable cargo build --release --locked

@@ -49,3 +49,24 @@ jobs:
           gh release create "$TAG" --repo "$GH_REPO" --draft --verify-tag \
             --title "${GH_REPO#*/} $TAG" --notes-file NOTES.md \
             ./*.zip ./*.tar.gz SHA256SUMS
+      - name: Read back the draft, compare its notes and verify all four uploaded files
+        working-directory: kit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -e --arg tag "$TAG" '[.[] | select(.tag_name == $tag)] |
+              select(length == 1) | .[0] |
+              select(.draft and .published_at == null and (.assets | length == 4))' > "$RUNNER_TEMP/draft.json"
+          draft="$RUNNER_TEMP/draft.json"
+          jq -e --rawfile expected NOTES.md '
+            def normalized: gsub("\r"; "") | sub("\n+$"; "");
+            (.body | normalized) == ($expected | normalized)' "$draft"
+          for file in *.zip *.tar.gz SHA256SUMS; do
+            asset=$(jq -er --arg file "$file" '.assets[] | select(.name == $file and .state == "uploaded") | .id' "$draft")
+            gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$asset" |
+              cmp - "$file"
+            echo "Verified $file"
+          done
