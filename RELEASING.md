@@ -2,7 +2,9 @@
 
 ## Rehearse the downloads
 
-Push to `dev` or run the [release workflow](.github/workflows/release.yml) manually on `dev` or `main`. The workflow tests optimized Windows x64, Linux x64 and Apple Silicon builds. Each native runner checks the files in its archive and runs the extracted CLI. The Linux runner also runs a Cargo publishing dry run.
+Push to `dev` or run the [release workflow](.github/workflows/release.yml) manually on `dev` or `main`. Windows x64 and Linux x64 must pass. Each native runner checks the files in its archive and runs the extracted CLI. The Linux runner also runs a Cargo publishing dry run.
+
+The [Apple Silicon workflow](.github/workflows/macos.yml) runs independently. If its tested download is ready for the same commit and ref, the kit includes it. Otherwise check the separate run for details. A queued or failed Mac build does not block either required package. Late downloads never replace published files.
 
 Download `release-kit` from the Actions run within 14 days. Extract the outer ZIP. From that directory, use `sha256sum -c SHA256SUMS` or `shasum -a 256 -c SHA256SUMS` on macOS. Read `NOTES.md`. Each download must include the executable, `LICENSE`, `README.md` and `CHANGELOG.md`.
 
@@ -11,7 +13,7 @@ Download `release-kit` from the Actions run within 14 days. Extract the outer ZI
 1. Check the migration notes, CSV schema and library compatibility. Confirm the minimum Rust version check passed for the checked-in lockfile.
 2. Match the versions in `Cargo.toml` and `Cargo.lock`. Change the first changelog heading to `## X.Y.Z`, without `(unreleased)`.
 3. Merge the reviewed commit into `main`. Create a new tag `vX.Y.Z` at that commit. The historical `v_0.1.0` does not set the new naming convention.
-4. A new tag runs the checks and prepares a **draft** only. Review the three archives, checksums, tag and notes before publishing the GitHub release by hand. Never move a tag or replace published files. Inspect any existing draft before retrying.
+4. A new tag runs the checks and prepares a **draft** only. Review both required archives, any included macOS archive, checksums, tag and notes before publishing the GitHub release by hand. Never move a tag or replace published files. Inspect any existing draft before retrying.
 
 ## Publish the crate separately
 

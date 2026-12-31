@@ -16,7 +16,8 @@ jobs:
     if: github.repository_owner == 'bio-here' && github.event.deleted != true
     permissions:
       contents: read
-    uses: bio-here/.github/.github/workflows/rust-release.yml@3e322a5233765359fdb96dac5674b624b3c76d05
+      actions: read
+    uses: bio-here/.github/.github/workflows/rust-release.yml@acb6fe8141b4342a9067708cc2ae3aeb68216461
 
   draft:
     needs: build
@@ -41,6 +42,11 @@ jobs:
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" = "$GITHUB_SHA"
           grep -Fq "$GITHUB_SHA" NOTES.md
+          base="${GH_REPO#*/}-$TAG"
+          downloads=("$base-x86_64-unknown-linux-gnu.tar.gz" "$base-x86_64-pc-windows-msvc.zip")
+          mac="$base-aarch64-apple-darwin.tar.gz"
+          if [[ -f "$mac" ]]; then downloads+=("$mac"); fi
+          diff -u <(printf '%s\n' "${downloads[@]}" | sort) <(awk '{print $2}' SHA256SUMS | sort)
           sha256sum --strict -c SHA256SUMS
           if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
             echo 'A release or draft already exists. Review it without overwriting its files.' >&2
@@ -48,23 +54,25 @@ jobs:
           fi
           gh release create "$TAG" --repo "$GH_REPO" --draft --verify-tag \
             --title "${GH_REPO#*/} $TAG" --notes-file NOTES.md \
-            ./*.zip ./*.tar.gz SHA256SUMS
-      - name: Read back the draft, compare its notes and verify all four uploaded files
+            "${downloads[@]}" SHA256SUMS
+      - name: Read back the draft, compare its notes and verify every uploaded file
         working-directory: kit
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
+          mapfile -t files < <(awk '{print $2}' SHA256SUMS)
+          files+=(SHA256SUMS)
           gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
-            jq -e --arg tag "$TAG" '[.[] | select(.tag_name == $tag)] |
+            jq -e --arg tag "$TAG" --argjson count "${#files[@]}" '[.[] | select(.tag_name == $tag)] |
               select(length == 1) | .[0] |
-              select(.draft and .published_at == null and (.assets | length == 4))' > "$RUNNER_TEMP/draft.json"
+              select(.draft and .published_at == null and (.assets | length == $count))' > "$RUNNER_TEMP/draft.json"
           draft="$RUNNER_TEMP/draft.json"
           jq -e --rawfile expected NOTES.md '
             def normalized: gsub("\r"; "") | sub("\n+$"; "");
             (.body | normalized) == ($expected | normalized)' "$draft"
-          for file in *.zip *.tar.gz SHA256SUMS; do
+          for file in "${files[@]}"; do
             asset=$(jq -er --arg file "$file" '.assets[] | select(.name == $file and .state == "uploaded") | .id' "$draft")
             gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$asset" |
               cmp - "$file"

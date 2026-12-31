@@ -1,0 +1,18 @@
+name: Optional macOS download
+
+on:
+  push:
+    branches: [dev]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  apple:
+    if: github.repository_owner == 'bio-here' && github.event.deleted != true
+    uses: bio-here/.github/.github/workflows/rust-release.yml@acb6fe8141b4342a9067708cc2ae3aeb68216461
+    with:
+      macos_only: true
