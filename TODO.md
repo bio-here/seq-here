@@ -4,7 +4,7 @@
 ---
 
 
-- [ ] GFF Type input Support (Default GFF3)
+- [x] `info gff --type` accepts `gff3` (default) or `gtf` (GTF2). GFF2 is rejected. Extraction still uses GFF3; `extract explain --type` filters feature names.
 
 
 # Version to be published to be modified:

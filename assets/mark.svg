@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="seq-here">
+  <title>seq-here</title>
+  <rect width="64" height="64" rx="13" fill="#DDE8FF"/>
+  <g transform="translate(10 10) scale(.6875)">
+  <path fill="#244DC0" fill-rule="evenodd" d="M42 4V14.5H24C19.3 14.5 16.8 16.6 16.8 20.5C16.8 24.3 19.3 26.5 24 26.5H40C51.3 26.5 58.3 32.7 58.3 43.2S51.3 60 40 60H6V49.5H40C44.6 49.5 47.1 47.3 47.1 43.2S44.6 37 40 37H24C12.7 37 5.7 30.7 5.7 20.5S12.7 4 24 4Z"/>
+  <circle cx="52.6" cy="9.3" r="5.3" fill="#244DC0"/>
+  </g>
+</svg>

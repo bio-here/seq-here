@@ -1,82 +1,64 @@
+//! File operations for seq-here. Pass individual files in order. CLI directory
+//! expansion and default merge/extraction filenames are not library behavior.
+//! Use `try_*` to handle errors; old unit-returning methods log instead.
 //!
-//! [![Version](https://img.shields.io/badge/version-0.1.0-yellow.svg)]()
-//! [![GitHub](https://img.shields.io/badge/github-bio--here%2Fseq--here-blue.svg)](https://github.com/bio-here/seq-here)
-//! [![Build Status](https://travis-ci.org/bio-here/seq-here.svg?branch=master)](https://travis-ci.org/bio-here/seq-here)
-//! [![Crates.io](https://img.shields.io/crates/v/seq-here.svg)](https://crates.io/crates/seq-here)
-//! [![Documentation](https://docs.rs/seq-here/badge.svg)](https://docs.rs/seq-here)
-//! [![License](https://img.shields.io/crates/l/MIT.svg)]()!
+//! # Ordinary files, including recovery after a conflict
 //!
-//! This crate provides several functions for bio-sequence file processing. It is designed to be fast and easy to use.
+//! This runnable example uses `tempfile` for an isolated directory.
 //!
-//! Use the crate in your project by adding the following to your `Cargo.toml`:
-//! ```toml
-//! seq-here = "0.1.0"
+//! ```
+//! use seq_here::{process::ConvertCombine, utils::try_write_file};
+//! use std::{fs, io};
+//!
+//! fn main() -> io::Result<()> {
+//!     let dir = tempfile::tempdir()?;
+//!     let a = dir.path().join("a.txt");
+//!     let b = dir.path().join("b.txt");
+//!     let out = dir.path().join("joined.txt");
+//!     try_write_file(&a, "first\n")?;
+//!     let err = try_write_file(&a, "replacement").unwrap_err();
+//!     assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+//!     try_write_file(&b, "second")?;
+//!     ConvertCombine::try_combine_all(vec![a, b], out.clone())?;
+//!     assert_eq!(fs::read_to_string(out)?, "first\nsecond");
+//!     Ok(())
+//! }
 //! ```
 //!
-//! There are 3 modules in this crate for different purposes:
-//! - **info**: Get basic information about the input sequence file(s).
-//! - **process**: Process incoming sequence file(s).
-//! - **extract**: Extract specified sequence segment or file data.
+//! # Reports
 //!
-//! ## Examples
+//! Import the traits to call their associated functions. The following uses an
+//! empty file, not an empty input list. `try_by_csv` creates `info_fetch.csv`
+//! in the current directory; `try_info` returns human-readable text, not CSV.
 //!
-//! - Info module:
-//!
-//! ```rust
-//! use seq_here::info::{self, InfoOutput};
-//! use std::path::{Path, PathBuf};
-//!
-//! let paths = vec![PathBuf::from("tests/test.fa")];
-//! info::InfoFa::by_println(paths.clone());
-//! info::InfoFa::by_file(paths);
+//! ```
+//! use seq_here::info::{InfoFetcher, InfoGff};
+//! # fn main() -> std::io::Result<()> {
+//! let empty = tempfile::NamedTempFile::new()?;
+//! let text = InfoGff::try_info(vec![empty.path().to_owned()], vec!["gtf".into()])?;
+//! assert!(text.contains("Total count : 0"));
+//! # Ok(())
+//! # }
 //! ```
 //!
-//! - Process module:
-//!
-//! ```rust
-//! use seq_here::process::{self};
-//! use std::path::PathBuf;
-//!
-//! // Combine multiple files into one
-//! let input_files = vec![PathBuf::from("file1.txt"), PathBuf::from("file2.txt")];
-//! let output_file = PathBuf::from("combined.txt");
-//! seq_here::process::ConvertCombine::combine_all(input_files, output_file);
+//! ```no_run
+//! use seq_here::info::{InfoFa, InfoOutput};
+//! use seq_here::extract::{ExtractExplain, ExtractSegment};
+//! # fn main() -> std::io::Result<()> {
+//! InfoFa::try_by_csv(vec!["input.fa".into()], vec![])?;
+//! ExtractSegment::try_extract_id(
+//!     vec!["input.fa".into()], "01".into(), "selected".into(), None, None,
+//! )?;
+//! ExtractExplain::try_extract(
+//!     vec!["input.fa".into()], vec!["labels.gff3".into()], "results".into(), None,
+//! )?;
+//! # Ok(())
+//! # }
 //! ```
-//!
-//! - Extract module:
-//!
-//! ```rust
-//! use seq_here::extract::{ExtractSegment, ExtractExplain};
-//! use std::path::PathBuf;
-//!
-//! // Extract sequence by ID
-//! let input_files = vec![PathBuf::from("sequence.fasta")];
-//! let output_file = PathBuf::from("extracted.fasta");
-//! let id = "sequence_id".to_string();
-//! 
-//! // Extract full sequence matching the ID
-//! ExtractSegment::extract_id(input_files.clone(), id.clone(), output_file.clone(), None, None);
-//! 
-//! // Extract a specific segment (positions 10 to 50) from the sequence
-//! ExtractSegment::extract_id(input_files, id, output_file, Some(10), Some(50));
-//! 
-//! // Extract features from annotation files
-//! let seq_files = vec![PathBuf::from("genome.fasta")];
-//! let anno_files = vec![PathBuf::from("annotations.gff")];
-//! let output_dir = PathBuf::from("extracted_features");
-//! 
-//! // Extract all annotated features
-//! ExtractExplain::extract(seq_files.clone(), anno_files.clone(), output_dir.clone(), None);
-//! 
-//! // Extract only CDS and gene features
-//! let feature_types = Some(vec!["CDS".to_string(), "gene".to_string()]);
-//! ExtractExplain::extract(seq_files, anno_files, output_dir, feature_types);
-//! ```
-//!
-
-pub mod process;
-pub mod extract;
-pub mod info;
 
 pub mod error;
+pub mod extract;
+pub mod info;
+mod output;
+pub mod process;
 pub mod utils;

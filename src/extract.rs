@@ -1,89 +1,133 @@
-use std::collections::{HashMap, HashSet};
-use std::fs::File;
-use std::{fs, io};
-use std::io::BufRead;
-use crate::error::{e_exit, e_println};
-use crate::utils::{FileType, MultiFormatWriter};
+use crate::error::e_println;
+use crate::output::{StagedOutput, at, plan_outputs};
+use crate::utils::{
+    FileType, MultiFormatWriter, csv_error, fastq_error, open_input, require_inputs,
+};
 use bio::io::gff::GffType;
 use bio::io::{fasta, fastq, gff};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use rayon::iter::IntoParallelRefIterator;
 use rayon::iter::ParallelIterator;
+use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator};
+use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::io::BufRead;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::{fs, io};
 
 /// Extract specific segments from biological sequence files
 pub struct ExtractSegment;
 
 impl ExtractSegment {
     /// Extract sequences that match a single ID
-    /// 
+    ///
     /// # Arguments
     /// * `paths` - Input sequence files (FASTA, FASTQ, GFF)
     /// * `id` - Sequence identifier to extract
     /// * `output` - Output file path
     /// * `start` - Optional start position (0-based) for the extracted segment
     /// * `end` - Optional end position (0-based, exclusive) for the extracted segment
-    pub fn extract_id(paths: Vec<PathBuf>, id: String, output: PathBuf, start: Option<usize>, end: Option<usize>) {
+    pub fn extract_id(
+        paths: Vec<PathBuf>,
+        id: String,
+        output: PathBuf,
+        start: Option<usize>,
+        end: Option<usize>,
+    ) {
+        if let Err(e) = Self::try_extract_id(paths, id, output, start, end) {
+            e_println("EXTRACT", &e.to_string());
+        }
+    }
+
+    /// Like [Self::extract_id], returning file errors instead of logging them.
+    pub fn try_extract_id(
+        paths: Vec<PathBuf>,
+        id: String,
+        output: PathBuf,
+        start: Option<usize>,
+        end: Option<usize>,
+    ) -> io::Result<()> {
         let id_set = vec![Self::normalize_id(&id)].into_iter().collect();
         Self::process_files_parallel(paths, &id_set, &output, start, end)
     }
 
     /// Extract sequences matching IDs from a file
-    /// 
+    ///
     /// # Arguments
     /// * `paths` - Input sequence files (FASTA, FASTQ, GFF)
     /// * `id_file` - File containing IDs to extract (one per line)
     /// * `output` - Output file path
     /// * `start` - Optional start position (0-based) for the extracted segment
     /// * `end` - Optional end position (0-based, exclusive) for the extracted segment
-    pub fn extract_id_files(paths: Vec<PathBuf>, id_file: PathBuf, output: PathBuf, start: Option<usize>, end: Option<usize>) {
-        let id_set = match Self::load_id_set(&id_file) {
-            Ok(set) => set,
-            Err(e) => e_exit("ID-LOAD", &format!("Failed to load IDs: {}", e), 1),
-        };
+    pub fn extract_id_files(
+        paths: Vec<PathBuf>,
+        id_file: PathBuf,
+        output: PathBuf,
+        start: Option<usize>,
+        end: Option<usize>,
+    ) {
+        if let Err(e) = Self::try_extract_id_files(paths, id_file, output, start, end) {
+            e_println("EXTRACT", &e.to_string());
+        }
+    }
+
+    /// Read a UTF-8 ID list. Errors include the list or affected file path.
+    pub fn try_extract_id_files(
+        paths: Vec<PathBuf>,
+        id_file: PathBuf,
+        output: PathBuf,
+        start: Option<usize>,
+        end: Option<usize>,
+    ) -> io::Result<()> {
+        let id_set = Self::load_id_set(&id_file).map_err(|e| at(&id_file, e))?;
         Self::process_files_parallel(paths, &id_set, &output, start, end)
     }
 
-    /// Process multiple files in parallel
-    fn process_files_parallel(paths: Vec<PathBuf>, id_set: &HashSet<String>, output: &PathBuf, start: Option<usize>, end: Option<usize>) {
-        let writer = match MultiFormatWriter::new(output) {
-            Ok(w) => Arc::new(Mutex::new(w)),
-            Err(e) => e_exit("WRITER", &format!("Output init failed: {}", e), 2),
-        };
-
-        paths.par_iter().for_each(|path| {
-            let writer = Arc::clone(&writer);
-            match FileType::infer_file_type(path) {
-                FileType::Fasta => Self::process_file(path, id_set, writer, |p, ids, w| Self::process_fasta(p, ids, w, start, end)),
-                FileType::Gff => Self::process_file(path, id_set, writer, |p, ids, w| Self::process_gff(p, ids, w)),
-                FileType::Fastq => Self::process_file(path, id_set, writer, |p, ids, w| Self::process_fastq(p, ids, w)),
-                FileType::Unknown => e_println("TYPE-ERROR", &format!("Unsupported format: {:?}", path)),
-            };
-        });
-    }
-
-    /// Process a single file with the appropriate processor function
-    fn process_file<P>(
-        path: &PathBuf,
-        ids: &HashSet<String>,
-        writer: Arc<Mutex<MultiFormatWriter>>,
-        processor: P,
-    ) where
-        P: Fn(&PathBuf, &HashSet<String>, &mut MultiFormatWriter),
-    {
-        let mut writer = writer.lock().unwrap_or_else(|e| {
-            e_exit("LOCK-ERROR", &format!("Writer lock failed: {}", e), 3)
-        });
-
-        processor(path, ids, &mut writer);
+    fn process_files_parallel(
+        paths: Vec<PathBuf>,
+        id_set: &HashSet<String>,
+        output: &Path,
+        start: Option<usize>,
+        end: Option<usize>,
+    ) -> io::Result<()> {
+        require_inputs(&paths)?;
+        StagedOutput::write(output, |file| {
+            // bio's GFF writer only flushes on drop. Keep its sink alive to
+            // observe any errors before allowing publication.
+            let mut sink = CheckedWriter::new(file.try_clone()?);
+            {
+                let writer =
+                    Mutex::new(MultiFormatWriter::from_file(file.try_clone()?, &mut sink)?);
+                paths.par_iter().try_for_each(|path| {
+                    let mut writer = writer
+                        .lock()
+                        .map_err(|_| io::Error::other("Writer lock failed"))?;
+                    match FileType::infer_file_type(path) {
+                        FileType::Fasta => {
+                            Self::process_fasta(path, id_set, &mut writer, start, end)
+                        }
+                        FileType::Gff => Self::process_gff(path, id_set, &mut writer),
+                        FileType::Fastq => Self::process_fastq(path, id_set, &mut writer),
+                        FileType::Unknown => Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            "Unsupported format",
+                        )),
+                    }
+                    .map_err(|e| at(path, e))
+                })?;
+                let mut writer = writer
+                    .into_inner()
+                    .map_err(|_| io::Error::other("Writer lock failed"))?;
+                writer.fa.flush()?;
+                writer.fq.flush()?;
+            }
+            sink.finish()
+        })?
+        .publish()
     }
 
     /// Load sequence IDs from a file into a HashSet
-    fn load_id_set(path: &PathBuf) -> io::Result<HashSet<String>> {
-        let file = File::open(path).map_err(|e| {
-            e_println("FILE-ERROR", &format!("Open {} failed: {}", path.display(), e));
-            e
-        })?;
+    fn load_id_set(path: &Path) -> io::Result<HashSet<String>> {
+        let file = open_input(path)?;
 
         let mut set = HashSet::new();
         for line in io::BufReader::new(file).lines() {
@@ -96,101 +140,172 @@ impl ExtractSegment {
     }
 
     /// Normalize sequence identifiers for consistent matching
-    /// 
+    ///
     /// Takes the first part before any whitespace, pipe, or semicolon
     /// and converts to lowercase for case-insensitive matching
     fn normalize_id(raw_id: &str) -> String {
-        raw_id.split(|c: char| c.is_whitespace() || c == '|' || c == ';')
+        raw_id
+            .split(|c: char| c.is_whitespace() || c == '|' || c == ';')
             .next()
             .unwrap_or(raw_id)
             .to_lowercase()
     }
 
     /// Process FASTA format files to extract matching sequences
-    fn process_fasta(path: &PathBuf, ids: &HashSet<String>, writer: &mut MultiFormatWriter, start: Option<usize>, end: Option<usize>) {
-        let reader = fasta::Reader::from_file(path)
-            .expect(&format!("Failed to open FASTA file: {}", path.display()));
-            
+    fn process_fasta(
+        path: &Path,
+        ids: &HashSet<String>,
+        writer: &mut MultiFormatWriter<impl io::Write>,
+        start: Option<usize>,
+        end: Option<usize>,
+    ) -> io::Result<()> {
+        let reader = fasta::Reader::new(open_input(path)?);
+
         for record in reader.records() {
-            let record = record
-                .expect(&format!("Failed to parse FASTA record in {}", path.display()));
-                
+            let record = record?;
+
             if ids.contains(&Self::normalize_id(record.id())) {
                 // Apply start and end positions if specified
                 if start.is_some() || end.is_some() {
                     let start_pos = start.unwrap_or(0);
                     let end_pos = end.unwrap_or(record.seq().len());
-                    
+
                     // Validate positions
                     if start_pos >= record.seq().len() {
-                        e_println("RANGE-ERROR", &format!("Start position {} out of range for sequence {} (length {})", 
-                            start_pos, record.id(), record.seq().len()));
+                        e_println(
+                            "RANGE-ERROR",
+                            &format!(
+                                "Start position {} out of range for sequence {} (length {})",
+                                start_pos,
+                                record.id(),
+                                record.seq().len()
+                            ),
+                        );
                         continue;
                     }
-                    
+
                     if end_pos > record.seq().len() {
-                        e_println("RANGE-ERROR", &format!("End position {} out of range for sequence {} (length {})", 
-                            end_pos, record.id(), record.seq().len()));
+                        e_println(
+                            "RANGE-ERROR",
+                            &format!(
+                                "End position {} out of range for sequence {} (length {})",
+                                end_pos,
+                                record.id(),
+                                record.seq().len()
+                            ),
+                        );
                         continue;
                     }
-                    
+
                     if start_pos >= end_pos {
-                        e_println("RANGE-ERROR", &format!("Invalid range: start ({}) must be less than end ({})", 
-                            start_pos, end_pos));
+                        e_println(
+                            "RANGE-ERROR",
+                            &format!(
+                                "Invalid range: start ({}) must be less than end ({})",
+                                start_pos, end_pos
+                            ),
+                        );
                         continue;
                     }
-                    
+
                     // Create a new record with the extracted segment
                     let segment_seq = record.seq()[start_pos..end_pos].to_vec();
                     let description = match record.desc() {
                         Some(desc) => Some(format!("{} segment:{}..{}", desc, start_pos, end_pos)),
                         None => Some(format!("segment:{}..{}", start_pos, end_pos)),
                     };
-                    let segment_record = fasta::Record::with_attrs(record.id(), description.as_deref(), &segment_seq);
-                    
-                    writer.fa.write_record(&segment_record)
-                        .expect(&format!("Failed to write FASTA record segment: {}", record.id()));
+                    // The upstream constructor assumes valid UTF-8.
+                    std::str::from_utf8(&segment_seq)
+                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+                    let segment_record = fasta::Record::with_attrs(
+                        record.id(),
+                        description.as_deref(),
+                        &segment_seq,
+                    );
+
+                    writer.fa.write_record(&segment_record)?;
                 } else {
                     // Write the complete record if no positions specified
-                    writer.fa.write_record(&record)
-                        .expect(&format!("Failed to write FASTA record: {}", record.id()));
+                    writer.fa.write_record(&record)?;
                 }
             }
         }
+        Ok(())
     }
 
     /// Process GFF format files to extract matching annotations
-    fn process_gff(path: &PathBuf, ids: &HashSet<String>, writer: &mut MultiFormatWriter) {
-        let mut reader = gff::Reader::from_file(path, GffType::GFF3)
-            .expect(&format!("Failed to open GFF file: {}", path.display()));
-            
+    fn process_gff(
+        path: &Path,
+        ids: &HashSet<String>,
+        writer: &mut MultiFormatWriter<impl io::Write>,
+    ) -> io::Result<()> {
+        let mut reader = gff::Reader::new(open_input(path)?, GffType::GFF3);
+
         for record in reader.records() {
-            let record = record
-                .expect(&format!("Failed to parse GFF record in {}", path.display()));
-                
+            let record = record.map_err(csv_error)?;
+
             if let Some(id) = record.attributes().get("ID") {
                 if ids.contains(&Self::normalize_id(id)) {
-                    writer.gff.write(&record)
-                        .expect(&format!("Failed to write GFF record: {}", id));
+                    writer.gff.write(&record).map_err(csv_error)?;
                 }
             }
         }
+        Ok(())
     }
 
     /// Process FASTQ format files to extract matching sequences
-    fn process_fastq(path: &PathBuf, ids: &HashSet<String>, writer: &mut MultiFormatWriter) {
-        let reader = fastq::Reader::from_file(path)
-            .expect(&format!("Failed to open FASTQ file: {}", path.display()));
-            
+    fn process_fastq(
+        path: &Path,
+        ids: &HashSet<String>,
+        writer: &mut MultiFormatWriter<impl io::Write>,
+    ) -> io::Result<()> {
+        let reader = fastq::Reader::new(open_input(path)?);
+
         for record in reader.records() {
-            let record = record
-                .expect(&format!("Failed to parse FASTQ record in {}", path.display()));
-                
+            let record = record.map_err(fastq_error)?;
+
             if ids.contains(&Self::normalize_id(record.id())) {
-                writer.fq.write_record(&record)
-                    .expect(&format!("Failed to write FASTQ record: {}", record.id()));
+                writer.fq.write_record(&record)?;
             }
         }
+        Ok(())
+    }
+}
+
+/// Record failures from a buffered adapter whose Drop ignores flush errors.
+struct CheckedWriter<W> {
+    inner: W,
+    error: Option<io::Error>,
+}
+
+impl<W: io::Write> CheckedWriter<W> {
+    fn new(inner: W) -> Self {
+        Self { inner, error: None }
+    }
+
+    fn check(&mut self, result: io::Result<()>) -> io::Result<()> {
+        if let Err(e) = &result {
+            self.error
+                .get_or_insert_with(|| io::Error::new(e.kind(), e.to_string()));
+        }
+        result
+    }
+
+    fn finish(self) -> io::Result<()> {
+        self.error.map_or(Ok(()), Err)
+    }
+}
+
+impl<W: io::Write> io::Write for CheckedWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let result = self.inner.write_all(buf);
+        self.check(result)?;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        let result = self.inner.flush();
+        self.check(result)
     }
 }
 
@@ -199,85 +314,106 @@ pub struct ExtractExplain;
 
 impl ExtractExplain {
     /// Extract annotated features from sequences
-    /// 
+    ///
     /// # Arguments
     /// * `seq_files` - FASTA files containing sequences
     /// * `anno_files` - GFF files containing annotations
     /// * `output` - Output directory for extracted features
     /// * `feature_types` - Optional set of feature types to extract (e.g., "CDS", "gene")
-    pub fn extract(seq_files: Vec<PathBuf>, anno_files: Vec<PathBuf>, output: PathBuf, feature_types: Option<Vec<String>>) {
-        // Create output directory
-        fs::create_dir_all(&output).unwrap_or_else(|e| {
-            e_exit("FS", &format!("Failed to create output directory: {}", e), 1);
-        });
+    pub fn extract(
+        seq_files: Vec<PathBuf>,
+        anno_files: Vec<PathBuf>,
+        output: PathBuf,
+        feature_types: Option<Vec<String>>,
+    ) {
+        if let Err(e) = Self::try_extract(seq_files, anno_files, output, feature_types) {
+            e_println("EXTRACT", &e.to_string());
+        }
+    }
 
-        // Process each sequence file in parallel
-        seq_files.par_iter().for_each(|seq_path| {
-            // Load sequence data
-            let seq_data = Self::load_sequences(seq_path)
-                .unwrap_or_else(|e| e_exit("SEQ-LOAD", &e, 2));
+    /// Stage the batch before publishing. A late conflict can leave earlier
+    /// completed files in the output directory. Annotation input is GFF3.
+    pub fn try_extract(
+        seq_files: Vec<PathBuf>,
+        anno_files: Vec<PathBuf>,
+        output: PathBuf,
+        feature_types: Option<Vec<String>>,
+    ) -> io::Result<()> {
+        let outputs = plan_outputs(&output, &seq_files)?;
+        require_inputs(&seq_files)?;
+        require_inputs(&anno_files)?;
+        fs::create_dir_all(&output).map_err(|e| at(&output, e))?;
 
-            // Process all annotation files
-            let annotations: Vec<_> = anno_files.par_iter()
-                .flat_map(|anno_path| {
-                    let anns = Self::load_annotations(anno_path)
-                        .unwrap_or_else(|e| e_exit("ANN-LOAD", &e, 3));
-                    
-                    // Filter annotations by feature type if specified
-                    if let Some(types) = &feature_types {
-                        anns.into_iter()
-                            .filter(|ann| types.iter().any(|t| t.eq_ignore_ascii_case(ann.feature_type())))
-                            .collect::<Vec<_>>()
-                    } else {
-                        anns
-                    }
+        // Stage every file before publishing any of them. Never remove a
+        // published name on a later conflict: it may already belong to someone else.
+        let staged = seq_files
+            .par_iter()
+            .zip(outputs.par_iter())
+            .map(|(seq_path, path)| {
+                let seq_data = Self::load_sequences(seq_path).map_err(|e| at(seq_path, e))?;
+                let annotations = anno_files
+                    .par_iter()
+                    .map(|anno_path| {
+                        let anns =
+                            Self::load_annotations(anno_path).map_err(|e| at(anno_path, e))?;
+                        Ok(if let Some(types) = &feature_types {
+                            anns.into_iter()
+                                .filter(|ann| {
+                                    types
+                                        .iter()
+                                        .any(|t| t.eq_ignore_ascii_case(ann.feature_type()))
+                                })
+                                .collect::<Vec<_>>()
+                        } else {
+                            anns
+                        })
+                    })
+                    .collect::<io::Result<Vec<_>>>()?
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>();
+
+                StagedOutput::write(path, |file| {
+                    Self::generate_annotated_file(&seq_data, &annotations, file)
                 })
-                .collect();
-
-            // Generate result file
-            let output_path = output.join(seq_path.file_name().unwrap());
-            Self::generate_annotated_file(&seq_data, &annotations, &output_path)
-                .unwrap_or_else(|e| e_exit("OUTPUT", &e, 4));
-        });
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        for file in staged {
+            file.publish()?;
+        }
+        Ok(())
     }
 
     /// Load sequence data into memory (suitable for small to medium files)
-    /// 
+    ///
     /// Returns a map of sequence IDs to FASTA records
-    fn load_sequences(path: &Path) -> Result<HashMap<String, fasta::Record>, String> {
-        let reader = fasta::Reader::from_file(path)
-            .map_err(|e| format!("Failed to read sequence file: {} - {}", path.display(), e))?;
-
+    fn load_sequences(path: &Path) -> io::Result<HashMap<String, fasta::Record>> {
+        let reader = fasta::Reader::new(open_input(path)?);
         let mut seq_map = HashMap::new();
         for record in reader.records() {
-            let record = record.map_err(|e| format!("Failed to parse FASTA: {}", e))?;
+            let record = record?;
             seq_map.insert(record.id().to_string(), record);
         }
         Ok(seq_map)
     }
 
     /// Load GFF annotations
-    /// 
+    ///
     /// Returns a vector of GFF records
-    fn load_annotations(path: &Path) -> Result<Vec<gff::Record>, String> {
-        let mut reader = gff::Reader::from_file(path, GffType::GFF3)
-            .map_err(|e| format!("Failed to read annotation file: {} - {}", path.display(), e))?;
-
-        reader.records()
-            .map(|r| r.map_err(|e| format!("Failed to parse GFF: {}", e)))
-            .collect()
+    fn load_annotations(path: &Path) -> io::Result<Vec<gff::Record>> {
+        let mut reader = gff::Reader::new(open_input(path)?, GffType::GFF3);
+        reader.records().map(|r| r.map_err(csv_error)).collect()
     }
 
     /// Generate annotated sequence files
-    /// 
+    ///
     /// Extracts sequence segments based on annotations and writes to output file
     fn generate_annotated_file(
         seq_data: &HashMap<String, fasta::Record>,
         annotations: &[gff::Record],
-        output: &Path
-    ) -> Result<(), String> {
-        let mut writer = fasta::Writer::new(File::create(output)
-            .map_err(|e| format!("Failed to create output file: {} - {}", output.display(), e))?);
+        output: &mut File,
+    ) -> io::Result<()> {
+        let mut writer = fasta::Writer::new(output);
 
         // Generate feature sequences for each annotation
         for ann in annotations {
@@ -289,30 +425,34 @@ impl ExtractExplain {
 
             // Extract sequence for the annotated region
             let feature_seq = Self::extract_feature(seq, ann)
-                .map_err(|e| format!("Failed to extract feature: {}", e))?;
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
 
             // Generate description
-            let description = format!("{}:{}-{} {}",
-                                      ann.feature_type(),
-                                      ann.start(),
-                                      ann.end(),
-                                      ann.attributes().get("ID").unwrap_or(&"unknown".to_string())
+            let description = format!(
+                "{}:{}-{} {}",
+                ann.feature_type(),
+                ann.start(),
+                ann.end(),
+                ann.attributes().get("ID").unwrap_or(&"unknown".to_string())
             );
 
             // Write new record
+            std::str::from_utf8(&feature_seq)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
             let new_record = fasta::Record::with_attrs(
-                ann.attributes().get("ID").unwrap_or(&ann.seqname().to_string()),
+                ann.attributes()
+                    .get("ID")
+                    .unwrap_or(&ann.seqname().to_string()),
                 Some(&description),
-                &feature_seq
+                &feature_seq,
             );
-            writer.write_record(&new_record)
-                .map_err(|e| format!("Write failed: {}", e))?;
+            writer.write_record(&new_record)?;
         }
-        Ok(())
+        writer.flush()
     }
 
     /// Extract sequence segment for a feature
-    /// 
+    ///
     /// Extracts the subsequence corresponding to the annotation coordinates
     fn extract_feature(seq: &fasta::Record, ann: &gff::Record) -> Result<Vec<u8>, String> {
         // Convert from 1-based GFF coordinates to 0-based index
@@ -321,10 +461,36 @@ impl ExtractExplain {
 
         // Validate coordinates
         if start >= seq.seq().len() as u64 || end > seq.seq().len() as u64 {
-            return Err(format!("Invalid range: {}-{} (sequence length: {})",
-                               ann.start(), ann.end(), seq.seq().len()));
+            return Err(format!(
+                "Invalid range: {}-{} (sequence length: {})",
+                ann.start(),
+                ann.end(),
+                seq.seq().len()
+            ));
         }
 
-        Ok(seq.seq()[start as usize..end as usize].to_vec())
+        seq.seq()
+            .get(start as usize..end as usize)
+            .map(<[u8]>::to_vec)
+            .ok_or_else(|| format!("Invalid range: {}-{}", ann.start(), ann.end()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CheckedWriter;
+    use std::io::{BufWriter, ErrorKind, Write};
+
+    #[test]
+    fn buffered_drop_cannot_hide_a_short_write() {
+        let mut storage = [0u8; 2];
+        let mut sink = CheckedWriter::new(&mut storage[..]);
+        {
+            let mut buffered = BufWriter::new(&mut sink);
+            buffered.write_all(b"01 ordinary text").unwrap();
+            // Drop drains the buffer but cannot return the sink's error.
+        }
+        assert_eq!(sink.finish().unwrap_err().kind(), ErrorKind::WriteZero);
+        assert_eq!(&storage, b"01");
     }
 }

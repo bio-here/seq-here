@@ -1,0 +1,45 @@
+name: Rust CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  msrv:
+    name: Rust 1.85.0 (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install the minimum supported Rust version
+        run: rustup toolchain install 1.85.0 --profile minimal --no-self-update
+      - name: Test the CLI and library with locked dependencies
+        run: cargo +1.85.0 test --locked
+
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install stable Rust
+        run: rustup toolchain install stable --profile minimal --no-self-update
+      - name: Run tests and documentation examples
+        run: cargo +stable test --locked
+      - name: Build public API documentation
+        run: cargo +stable doc --locked --no-deps
+      - name: Verify source package
+        if: runner.os == 'Linux'
+        run: cargo +stable package --locked
