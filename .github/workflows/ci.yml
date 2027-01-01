@@ -22,6 +22,8 @@ jobs:
         run: rustup toolchain install 1.87.0 --profile minimal --no-self-update
       - name: Test the CLI and library with locked dependencies
         run: cargo +1.87.0 test --locked
+      - name: Test the library without CLI dependencies
+        run: cargo +1.87.0 test --locked --no-default-features
 
   check:
     strategy:
@@ -36,10 +38,30 @@ jobs:
           persist-credentials: false
       - name: Install stable Rust
         run: rustup toolchain install stable --profile minimal --no-self-update
+      - name: Check default CLI availability
+        run: cargo +stable check --locked --bin seq-here
       - name: Run tests and documentation examples
         run: cargo +stable test --locked
-      - name: Build public API documentation
-        run: cargo +stable doc --locked --no-deps
+      - name: Test the library and examples without the CLI
+        run: cargo +stable test --locked --no-default-features
+      - name: Test all features
+        run: cargo +stable test --locked --all-features
+      - name: Check the library-only dependency tree
+        shell: bash
+        run: |
+          tree=$(cargo +stable tree --locked --no-default-features --edges normal,build --prefix none)
+          if grep -E '^(clap|colored|comfy-table) v' <<< "$tree"; then
+            echo 'Unexpected CLI dependency in library-only build' >&2
+            exit 1
+          fi
+      - name: Build strict API docs for default, library-only and all features
+        shell: bash
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          cargo +stable doc --locked --no-deps
+          cargo +stable doc --locked --no-deps --no-default-features
+          cargo +stable doc --locked --no-deps --all-features
       - name: Verify source package
         if: runner.os == 'Linux'
         run: cargo +stable package --locked
