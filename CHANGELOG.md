@@ -2,6 +2,8 @@
 
 **Unreleased (planned for 0.3.0).** This checkout requires Rust 1.87.0 and uses Rust-Bio 4.x. `MultiFormatWriter` is internal and `error::e_exit` has been removed. Nine logging wrappers and `is_directory_path` are deprecated but still callable. `try_file_type_ext` now accepts ASCII case variants and maps `gff3` to `gff`. See the [Rust migration guide](README.md#migrating-from-020) for the affected calls and their alternatives.
 
+The new `cli` feature is enabled by default. [Library-only builds](README.md#library-only-builds) can opt out of the executable, colored diagnostics and table layout without losing public methods.
+
 ## 0.2.0
 
 These changes are relative to [0.1.0](https://github.com/bio-here/seq-here/releases/tag/v_0.1.0). The published 0.1.0 binaries do not include them.

@@ -6,8 +6,8 @@ use crate::utils::{self, csv_error, fastq_error, open_input};
 use bio::bio_types::strand::Strand;
 use bio::io::gff::GffType;
 use bio::io::{fasta, fastq, gff};
-use comfy_table::presets::NOTHING;
-use comfy_table::{ContentArrangement, Table};
+#[cfg(feature = "cli")]
+use comfy_table::{ContentArrangement, Table, presets::NOTHING};
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -46,9 +46,19 @@ pub trait InfoOutput: InfoFetcher {
     }
     /// Write the formatted report to stdout and flush it.
     fn try_by_println(paths: Vec<PathBuf>, args: Vec<String>) -> io::Result<()> {
-        let table = format_table(Self::try_info(paths, args)?);
+        let text = Self::try_info(paths, args)?;
+        #[cfg(feature = "cli")]
+        let table = format_table(text);
         let mut out = io::stdout().lock();
+        #[cfg(feature = "cli")]
         writeln!(out, "{table}")?;
+        #[cfg(not(feature = "cli"))]
+        {
+            out.write_all(text.as_bytes())?;
+            if !text.ends_with('\n') {
+                writeln!(out)?;
+            }
+        }
         out.flush()
     }
     /// Calls [`Self::try_by_csv`] and reports errors to stderr.
@@ -339,6 +349,7 @@ impl Counts {
 #[cfg(test)]
 mod tests;
 
+#[cfg(feature = "cli")]
 fn format_table(input: String) -> String {
     let rows: Vec<Vec<&str>> = input
         .split('\n')

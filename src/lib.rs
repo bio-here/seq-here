@@ -5,6 +5,15 @@
 //! operation may still report warnings and skip individual items on stderr.
 //! The host application decides when to exit.
 //!
+//! # Cargo features
+//!
+//! `cli` is on by default. It builds the `seq-here` executable and enables
+//! terminal colors and table layout. Set `default-features = false` on the
+//! dependency for a library-only build. The public functions still exist:
+//! diagnostics use plain text and [`info::InfoOutput::try_by_println`] prints
+//! the report without table layout. This does not silence warnings or change
+//! the text and CSV files. Other dependencies can re-enable `cli`.
+//!
 //! # Migrating from 0.2.0
 //!
 //! The multi-format writer is now internal. There is no public drop-in replacement

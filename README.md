@@ -105,12 +105,33 @@ fields refer to the same records; do not sum all fields into a grand total.
 
 ## Rust library
 
+### Library-only builds
+
+This checkout enables the `cli` feature by default. The usual build and install
+commands still produce the executable. To depend on the library alone, set
+`default-features = false` as shown below. This option is for the development
+checkout, not the published 0.2.0 package.
+
+Without `cli`, `seq-here` does not build its binary or depend on `clap`,
+`colored` or `comfy-table`. The Rust API and minimum Rust version are the same.
+Diagnostics still go to their original streams, without added color.
+`InfoOutput::try_by_println` prints the report as plain text, preserving tabs
+and existing newlines. It adds a final newline if missing. File and CSV output
+are unchanged. Disabling the CLI does not silence warnings.
+
+Cargo combines features. If another dependency enables `seq-here/cli`, the
+combined build uses the CLI display behavior. Check the resolved graph with
+`cargo tree -e features -i seq-here` in the consuming project.
+
+### Example
+
 For an external project next to this checkout, add the following dependencies.
-`tempfile` is for the example only.
+`tempfile` is for the example only. Omit `default-features = false` to keep the
+default display behavior.
 
 ```toml
 [dependencies]
-seq-here = { path = "../seq-here" }
+seq-here = { path = "../seq-here", default-features = false }
 tempfile = "3.15"
 ```
 

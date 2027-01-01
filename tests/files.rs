@@ -4,6 +4,7 @@ use seq_here::utils::{self, FileType};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
+#[cfg(feature = "cli")]
 use std::process::{Command, Output};
 use tempfile::{TempDir, tempdir_in};
 
@@ -11,6 +12,7 @@ fn workspace() -> TempDir {
     tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap()
 }
 
+#[cfg(feature = "cli")]
 fn run(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_seq-here"))
         .current_dir(dir)
@@ -19,12 +21,14 @@ fn run(dir: &Path, args: &[&str]) -> Output {
         .unwrap()
 }
 
+#[cfg(feature = "cli")]
 fn rejected(output: Output) {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(!output.stderr.is_empty());
     assert!(!String::from_utf8_lossy(&output.stdout).contains("MERGE_COMPLETE"));
 }
 
+#[cfg(feature = "cli")]
 #[test]
 fn info_csv_is_one_table_and_format_options_are_checked() {
     let tmp = workspace();
@@ -85,6 +89,7 @@ fn info_csv_is_one_table_and_format_options_are_checked() {
     assert!(text.find("a' Total").unwrap() < text.find("b,中文' Total").unwrap());
 }
 
+#[cfg(feature = "cli")]
 #[test]
 fn same_path_is_not_truncated() {
     let tmp = workspace();
@@ -95,6 +100,7 @@ fn same_path_is_not_truncated() {
     rejected(output);
 }
 
+#[cfg(feature = "cli")]
 #[test]
 fn old_output_inside_input_directory_is_not_reused() {
     let tmp = workspace();
@@ -107,6 +113,7 @@ fn old_output_inside_input_directory_is_not_reused() {
     rejected(output);
 }
 
+#[cfg(feature = "cli")]
 #[test]
 fn explicit_order_and_sorted_directory_are_repeatable() {
     let tmp = workspace();
@@ -132,6 +139,7 @@ fn explicit_order_and_sorted_directory_are_repeatable() {
     }
 }
 
+#[cfg(feature = "cli")]
 #[test]
 fn missing_inputs_empty_directory_and_bad_parent_fail() {
     let tmp = workspace();
@@ -149,6 +157,7 @@ fn missing_inputs_empty_directory_and_bad_parent_fail() {
     assert_eq!(fs::read(dir.join("one.txt")).unwrap(), b"01 first");
 }
 
+#[cfg(feature = "cli")]
 #[test]
 fn fixed_outputs_and_segment_reject_existing_names_before_reading() {
     let tmp = workspace();
@@ -173,6 +182,7 @@ fn fixed_outputs_and_segment_reject_existing_names_before_reading() {
     );
 }
 
+#[cfg(feature = "cli")]
 #[test]
 fn batch_rejects_duplicate_and_late_conflicts_before_writing() {
     let tmp = workspace();
@@ -309,6 +319,7 @@ fn extension_names_and_supported_file_types_are_distinct() {
     assert!(utils::try_file_type_ext(&path).is_err());
 }
 
+#[cfg(feature = "cli")]
 #[test]
 fn hard_link_is_not_overwritten_and_existing_directory_uses_default_name() {
     let tmp = workspace();
@@ -325,6 +336,7 @@ fn hard_link_is_not_overwritten_and_existing_directory_uses_default_name() {
 }
 
 #[cfg(windows)]
+#[cfg(feature = "cli")]
 #[test]
 fn locked_second_input_does_not_publish_the_first() {
     use std::os::windows::fs::OpenOptionsExt;
@@ -343,6 +355,7 @@ fn locked_second_input_does_not_publish_the_first() {
 }
 
 #[cfg(unix)]
+#[cfg(feature = "cli")]
 #[test]
 fn dangling_link_is_not_an_available_destination() {
     let tmp = workspace();
