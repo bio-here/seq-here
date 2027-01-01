@@ -14,20 +14,6 @@
 //! the report without table layout. This does not silence warnings or change
 //! the text and CSV files. Other dependencies can re-enable `cli`.
 //!
-//! # Migrating from 0.2.0
-//!
-//! The multi-format writer is now internal. There is no public drop-in replacement
-//! for its fields. The process exit helper has also been removed. The following
-//! imports must stay inaccessible to a consumer:
-//!
-//! ```compile_fail
-//! use seq_here::utils::MultiFormatWriter;
-//! ```
-//!
-//! ```compile_fail
-//! use seq_here::error::e_exit;
-//! ```
-//!
 //! # Ordinary files, including recovery after a conflict
 //!
 //! This runnable example uses `tempfile` for an isolated directory.
@@ -80,6 +66,21 @@
 //! )?;
 //! # Ok(())
 //! # }
+//! ```
+//!
+//! # Migrating from 0.2.0
+//!
+//! The multi-format writer is now internal. There is no public drop-in replacement
+//! for its fields. The process exit helper has also been removed. Both imports
+//! below intentionally fail to compile. Use the fallible file APIs above and
+//! let your application decide when to exit.
+//!
+//! ```compile_fail
+//! use seq_here::utils::MultiFormatWriter;
+//! ```
+//!
+//! ```compile_fail
+//! use seq_here::error::e_exit;
 //! ```
 
 pub mod error;
