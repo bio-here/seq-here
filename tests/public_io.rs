@@ -84,6 +84,12 @@ fn exercise_host() -> io::Result<()> {
         NotFound,
         "missing.fa",
     );
+    fs::write("invalid.fq", "not a record\n")?;
+    check(
+        InfoFq::try_info(vec!["invalid.fq".into()], vec![]),
+        ErrorKind::InvalidData,
+        "invalid.fq",
+    );
     check(
         InfoGff::try_by_println(missing(), vec!["gtf".into()]),
         NotFound,

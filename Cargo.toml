@@ -3,7 +3,7 @@ name = "seq-here"
 authors = ["Zhixia <zhixiaovo@gmail.com>"]
 version = "0.2.0"
 edition = "2024"
-rust-version = "1.85.0"
+rust-version = "1.87.0"
 license = "MIT"
 keywords = ["bioinformatics", "sequence"]
 categories = ["command-line-utilities", "science"]
@@ -15,7 +15,7 @@ repository = "https://github.com/bio-here/seq-here"
 
 
 [dependencies]
-bio = "2.2.0"
+bio = "4.2.2"
 clap = { version = "4.5.32", features = ["derive"] }
 colored = "3.0.0"
 # 7.2.x uses let chains, stabilized in Rust 1.88.

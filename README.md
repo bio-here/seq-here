@@ -3,7 +3,13 @@
 [Bio-Here](https://github.com/bio-here/bio-here) · [Guide](https://bio-here.github.io/project/seq-here) · [Releases](https://github.com/bio-here/seq-here/releases) · [crates.io](https://crates.io/crates/seq-here) · [Rust API](https://docs.rs/seq-here)
 
 A Rust library and CLI for file reports, byte-for-byte concatenation and extraction.
-This guide covers **seq-here 0.2.0**. Run `seq-here --version` before using these examples. If you use 0.1.0, read the [CSV and file safety changes](CHANGELOG.md) first.
+The published [0.2.0 release](https://github.com/bio-here/seq-here/releases/tag/v0.2.0) supports Rust 1.85.0. Run `seq-here --version` to check an installed CLI. See the [0.1.0 migration notes](CHANGELOG.md) for changes to CSV and file safety.
+
+## Building the development checkout
+
+Building this checkout requires Rust 1.87.0 or newer. Existing CLI binaries do not require a Rust toolchain.
+
+**Rust library migration (planned for 0.3.0):** This checkout uses Rust-Bio 4.x. The public `fa`, `fq` and `gff` fields of `MultiFormatWriter` now use its writer types. If you name these types directly, align your `bio` dependency with `seq-here` (tested with 4.2.2). Rust-Bio 2.x writers are distinct types. This change does not apply to the published 0.2.0 release.
 
 Build from the repository root with stable Rust:
 

@@ -31,9 +31,9 @@ pub(crate) fn open_input(path: &Path) -> io::Result<File> {
     File::open(path)
 }
 
-pub(crate) fn fastq_error(e: fastq::Error) -> io::Error {
+pub(crate) fn fastq_error(e: fastq::ReadError) -> io::Error {
     match e {
-        fastq::Error::ReadError(source) | fastq::Error::FileOpen { source, .. } => source,
+        fastq::ReadError::Io(source) | fastq::ReadError::Open { source, .. } => source,
         other => io::Error::new(io::ErrorKind::InvalidData, other),
     }
 }

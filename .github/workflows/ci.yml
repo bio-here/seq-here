@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   msrv:
-    name: Rust 1.85.0 (Linux)
+    name: Rust 1.87.0 (Linux)
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -19,9 +19,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Install the minimum supported Rust version
-        run: rustup toolchain install 1.85.0 --profile minimal --no-self-update
+        run: rustup toolchain install 1.87.0 --profile minimal --no-self-update
       - name: Test the CLI and library with locked dependencies
-        run: cargo +1.85.0 test --locked
+        run: cargo +1.87.0 test --locked
 
   check:
     strategy:
