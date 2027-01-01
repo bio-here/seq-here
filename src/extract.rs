@@ -7,7 +7,7 @@ use rayon::iter::ParallelIterator;
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::BufRead;
+use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -41,6 +41,14 @@ impl ExtractSegment {
     /// Inputs must share one supported format. Matches are written in input
     /// path and record order to a new file.
     /// Mixed or unknown formats return `InvalidInput`. Existing output is never replaced.
+    ///
+    /// For GFF3, each file ends at a standalone `##FASTA` line. Empty lines and
+    /// lines starting with `#` are skipped. Every other line must have nine
+    /// tab-separated columns and parse as one record, even if not selected.
+    /// Matching uses the first decoded `ID` value, truncated at whitespace,
+    /// `|` or `;` and then lowercased. Selected lines are copied verbatim,
+    /// including LF or CRLF. A missing final newline is supplied as LF.
+    /// An initial UTF-8 BOM is skipped per file. Bare CR is rejected.
     ///
     /// Only FASTA uses the range. Invalid ranges skip the affected record
     /// with a non-fatal warning on stderr. No matches is not an error.
@@ -82,6 +90,14 @@ impl ExtractSegment {
     /// Inputs must share one supported format. Matches are written in input
     /// path and record order to a new file.
     /// Mixed or unknown formats return `InvalidInput`. Existing output is never replaced.
+    ///
+    /// For GFF3, each file ends at a standalone `##FASTA` line. Empty lines and
+    /// lines starting with `#` are skipped. Every other line must have nine
+    /// tab-separated columns and parse as one record, even if not selected.
+    /// Matching uses the first decoded `ID` value, truncated at whitespace,
+    /// `|` or `;` and then lowercased. Selected lines are copied verbatim,
+    /// including LF or CRLF. A missing final newline is supplied as LF.
+    /// An initial UTF-8 BOM is skipped per file. Bare CR is rejected.
     ///
     /// Only FASTA uses the range. Invalid ranges skip the affected record
     /// with a non-fatal warning on stderr. No matches is not an error.
@@ -158,15 +174,11 @@ impl ExtractSegment {
                 writer.flush()
             }
             FileType::Gff => {
-                // The GFF adapter flushes on drop and cannot return its error.
-                let mut sink = CheckedWriter::new(output);
-                {
-                    let mut writer = gff::Writer::new(&mut sink, GffType::GFF3);
-                    for path in paths {
-                        Self::process_gff(path, ids, &mut writer).map_err(|e| at(path, e))?;
-                    }
+                let mut writer = io::BufWriter::new(output);
+                for path in paths {
+                    Self::process_gff(path, ids, &mut writer).map_err(|e| at(path, e))?;
                 }
-                sink.finish()
+                writer.flush()
             }
             FileType::Unknown => unreachable!("input formats were checked before staging"),
         }
@@ -280,22 +292,89 @@ impl ExtractSegment {
         Ok(())
     }
 
-    /// Process GFF format files to extract matching annotations
-    fn process_gff(
-        path: &Path,
+    /// Batch complete feature lines so the GFF parser is built once per batch.
+    fn process_gff(path: &Path, ids: &HashSet<String>, writer: &mut impl Write) -> io::Result<()> {
+        const BATCH_BYTES: usize = 64 * 1024;
+        let mut input = io::BufReader::new(open_input(path)?);
+        // A file-level BOM must not hide a directive or become part of a joined row.
+        if input.fill_buf()?.starts_with(b"\xEF\xBB\xBF") {
+            input.consume(3);
+        }
+        let mut batch = Vec::with_capacity(BATCH_BYTES);
+        loop {
+            let start = batch.len();
+            if input.read_until(b'\n', &mut batch)? == 0 {
+                break;
+            }
+            let raw = &batch[start..];
+            let line = raw
+                .strip_suffix(b"\r\n")
+                .or_else(|| raw.strip_suffix(b"\n"))
+                .unwrap_or(raw);
+            // Reject bare CR before skipping comments: a CR-only file starting
+            // with a comment could otherwise disappear without an error.
+            if line.contains(&b'\r') {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "expected LF or CRLF in GFF input",
+                ));
+            }
+            if line == b"##FASTA" {
+                batch.truncate(start);
+                break;
+            }
+            if line.is_empty() || line.starts_with(b"#") {
+                batch.truncate(start);
+                continue;
+            }
+            if line.split(|&b| b == b'\t').count() != 9 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "expected nine tab-separated GFF columns on one line",
+                ));
+            }
+            if !raw.ends_with(b"\n") {
+                batch.push(b'\n');
+            }
+            if batch.len() >= BATCH_BYTES {
+                Self::write_gff_batch(&batch, ids, writer)?;
+                batch.clear();
+            }
+        }
+        Self::write_gff_batch(&batch, ids, writer)
+    }
+
+    fn write_gff_batch(
+        batch: &[u8],
         ids: &HashSet<String>,
-        writer: &mut gff::Writer<impl io::Write>,
+        writer: &mut impl Write,
     ) -> io::Result<()> {
-        let mut reader = gff::Reader::new(open_input(path)?, GffType::GFF3);
-
-        for record in reader.records() {
-            let record = record.map_err(csv_error)?;
-
+        if batch.is_empty() {
+            return Ok(());
+        }
+        // A quoted field can consume a newline and still parse at EOF. Give the
+        // parser one extra row so that even a swallowed final newline is visible.
+        const GUARD: &[u8] = b"0\t1\t2\t1\t1\t.\t.\t.\tNote=0\n";
+        let mut reader = gff::Reader::new(batch.chain(GUARD), GffType::GFF3);
+        let mut records = reader.records();
+        let mismatch = || {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "expected exactly one GFF record per feature line",
+            )
+        };
+        for line in batch.split_inclusive(|&b| b == b'\n') {
+            let record = records.next().ok_or_else(mismatch)?.map_err(csv_error)?;
             if let Some(id) = record.attributes().get("ID") {
                 if ids.contains(&Self::normalize_id(id)) {
-                    writer.write(&record).map_err(csv_error)?;
+                    writer.write_all(line)?;
                 }
             }
+        }
+        // Only the extra row should remain. Never select or write it.
+        records.next().ok_or_else(mismatch)?.map_err(csv_error)?;
+        if records.next().transpose().map_err(csv_error)?.is_some() {
+            return Err(mismatch());
         }
         Ok(())
     }
@@ -316,46 +395,6 @@ impl ExtractSegment {
             }
         }
         Ok(())
-    }
-}
-
-/// Record failures from a buffered adapter whose Drop ignores flush errors.
-struct CheckedWriter<W> {
-    inner: W,
-    error: Option<io::Error>,
-}
-
-impl<W: io::Write> CheckedWriter<W> {
-    fn new(inner: W) -> Self {
-        Self { inner, error: None }
-    }
-
-    fn check(&mut self, result: io::Result<()>) -> io::Result<()> {
-        if let Err(e) = &result {
-            self.error
-                .get_or_insert_with(|| io::Error::new(e.kind(), e.to_string()));
-        }
-        result
-    }
-
-    fn finish(mut self) -> io::Result<()> {
-        if let Some(error) = self.error {
-            return Err(error);
-        }
-        self.inner.flush()
-    }
-}
-
-impl<W: io::Write> io::Write for CheckedWriter<W> {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let result = self.inner.write_all(buf);
-        self.check(result)?;
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        let result = self.inner.flush();
-        self.check(result)
     }
 }
 
@@ -533,10 +572,10 @@ impl ExtractExplain {
 
 #[cfg(test)]
 mod tests {
-    use super::{CheckedWriter, ExtractSegment, FileType, StagedOutput};
+    use super::{ExtractSegment, FileType, StagedOutput};
     use std::collections::HashSet;
     use std::fs::{self, File};
-    use std::io::{self, BufWriter, ErrorKind, Write};
+    use std::io::{self, ErrorKind, Write};
 
     struct FaultWriter<'a> {
         file: &'a mut File,
@@ -609,15 +648,21 @@ mod tests {
     }
 
     #[test]
-    fn buffered_drop_cannot_hide_a_short_write() {
+    fn gff_flush_reports_write_zero() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("1.gff3");
+        fs::write(&input, b"01\t1\t2\t1\t1\t.\t.\t.\tID=1\n").unwrap();
+        let ids = HashSet::from([String::from("1")]);
         let mut storage = [0u8; 2];
-        let mut sink = CheckedWriter::new(&mut storage[..]);
-        {
-            let mut buffered = BufWriter::new(&mut sink);
-            buffered.write_all(b"01 ordinary text").unwrap();
-            // Drop drains the buffer but cannot return the sink's error.
-        }
-        assert_eq!(sink.finish().unwrap_err().kind(), ErrorKind::WriteZero);
+        let result = ExtractSegment::write_records(
+            FileType::Gff,
+            &[input],
+            &ids,
+            None,
+            None,
+            &mut storage[..],
+        );
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::WriteZero);
         assert_eq!(&storage, b"01");
     }
 }
