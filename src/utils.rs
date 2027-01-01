@@ -2,8 +2,7 @@
 
 use crate::error::e_println;
 use crate::output::{StagedOutput, at};
-use bio::io::gff::GffType;
-use bio::io::{fasta, fastq, gff};
+use bio::io::fastq;
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -77,24 +76,6 @@ impl FileType {
                 _ => FileType::Unknown,
             })
             .unwrap_or(FileType::Unknown)
-    }
-}
-
-/// Multiple format file writer based on the `bio` crate.
-/// Provides a unified interface for writing different bioinformatics file formats.
-pub(crate) struct MultiFormatWriter<G: Write = File> {
-    pub(crate) fa: fasta::Writer<File>, // For writing FASTA format files
-    pub(crate) fq: fastq::Writer<File>, // For writing FASTQ format files
-    pub(crate) gff: gff::Writer<G>,     // For writing GFF/GTF format files
-}
-
-impl<G: Write> MultiFormatWriter<G> {
-    pub(crate) fn from_file(file: File, gff: G) -> io::Result<Self> {
-        Ok(Self {
-            fa: fasta::Writer::new(file.try_clone()?),
-            gff: gff::Writer::new(gff, GffType::GFF3), // Default to GFF3 format
-            fq: fastq::Writer::new(file),
-        })
     }
 }
 

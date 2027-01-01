@@ -1,8 +1,6 @@
 use crate::error::e_println;
-use crate::output::{StagedOutput, at, plan_outputs};
-use crate::utils::{
-    FileType, MultiFormatWriter, csv_error, fastq_error, open_input, require_inputs,
-};
+use crate::output::{StagedOutput, at, check_new, plan_outputs};
+use crate::utils::{FileType, csv_error, fastq_error, open_input, require_inputs};
 use bio::io::gff::GffType;
 use bio::io::{fasta, fastq, gff};
 use rayon::iter::ParallelIterator;
@@ -11,7 +9,6 @@ use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::{fs, io};
 
 /// Extract specific segments from biological sequence files
@@ -41,6 +38,10 @@ impl ExtractSegment {
     /// * `start` - Optional start position (0-based) for the extracted segment
     /// * `end` - Optional end position (0-based, exclusive) for the extracted segment
     ///
+    /// Inputs must share one supported format. Matches are written in input
+    /// path and record order to a new file.
+    /// Mixed or unknown formats return `InvalidInput`. Existing output is never replaced.
+    ///
     /// Only FASTA uses the range. Invalid ranges skip the affected record
     /// with a non-fatal warning on stderr. No matches is not an error.
     pub fn try_extract_id(
@@ -51,7 +52,7 @@ impl ExtractSegment {
         end: Option<usize>,
     ) -> io::Result<()> {
         let id_set = vec![Self::normalize_id(&id)].into_iter().collect();
-        Self::process_files_parallel(paths, &id_set, &output, start, end)
+        Self::process_files(&paths, &id_set, &output, start, end)
     }
 
     /// Calls [`Self::try_extract_id_files`] and reports errors to stderr.
@@ -78,6 +79,10 @@ impl ExtractSegment {
     /// * `end` - Optional end position (0-based, exclusive) for the extracted segment
     ///
     /// The ID list must be UTF-8. Blank lines are ignored.
+    /// Inputs must share one supported format. Matches are written in input
+    /// path and record order to a new file.
+    /// Mixed or unknown formats return `InvalidInput`. Existing output is never replaced.
+    ///
     /// Only FASTA uses the range. Invalid ranges skip the affected record
     /// with a non-fatal warning on stderr. No matches is not an error.
     pub fn try_extract_id_files(
@@ -88,50 +93,83 @@ impl ExtractSegment {
         end: Option<usize>,
     ) -> io::Result<()> {
         let id_set = Self::load_id_set(&id_file).map_err(|e| at(&id_file, e))?;
-        Self::process_files_parallel(paths, &id_set, &output, start, end)
+        Self::process_files(&paths, &id_set, &output, start, end)
     }
 
-    fn process_files_parallel(
-        paths: Vec<PathBuf>,
+    fn process_files(
+        paths: &[PathBuf],
         id_set: &HashSet<String>,
         output: &Path,
         start: Option<usize>,
         end: Option<usize>,
     ) -> io::Result<()> {
-        require_inputs(&paths)?;
-        StagedOutput::write(output, |file| {
-            // bio's GFF writer only flushes on drop. Keep its sink alive to
-            // observe any errors before allowing publication.
-            let mut sink = CheckedWriter::new(file.try_clone()?);
-            {
-                let writer =
-                    Mutex::new(MultiFormatWriter::from_file(file.try_clone()?, &mut sink)?);
-                paths.par_iter().try_for_each(|path| {
-                    let mut writer = writer
-                        .lock()
-                        .map_err(|_| io::Error::other("Writer lock failed"))?;
-                    match FileType::infer_file_type(path) {
-                        FileType::Fasta => {
-                            Self::process_fasta(path, id_set, &mut writer, start, end)
-                        }
-                        FileType::Gff => Self::process_gff(path, id_set, &mut writer),
-                        FileType::Fastq => Self::process_fastq(path, id_set, &mut writer),
-                        FileType::Unknown => Err(io::Error::new(
-                            io::ErrorKind::InvalidInput,
-                            "Unsupported format",
-                        )),
-                    }
-                    .map_err(|e| at(path, e))
-                })?;
-                let mut writer = writer
-                    .into_inner()
-                    .map_err(|_| io::Error::other("Writer lock failed"))?;
-                writer.fa.flush()?;
-                writer.fq.flush()?;
+        require_inputs(paths)?;
+        // Report an existing destination first, without staging invalid input.
+        check_new(output)?;
+        let input_type = |path: &PathBuf| match FileType::infer_file_type(path) {
+            FileType::Unknown => Err(at(
+                path,
+                io::Error::new(io::ErrorKind::InvalidInput, "Unsupported format"),
+            )),
+            format => Ok(format),
+        };
+        let format = input_type(&paths[0])?;
+        for path in &paths[1..] {
+            if input_type(path)? != format {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "mixed input formats: {} and {}; use a separate output for each format",
+                        paths[0].display(),
+                        path.display()
+                    ),
+                ));
             }
-            sink.finish()
+        }
+
+        StagedOutput::write(output, |file| {
+            Self::write_records(format, paths, id_set, start, end, file)
         })?
         .publish()
+    }
+
+    fn write_records(
+        format: FileType,
+        paths: &[PathBuf],
+        ids: &HashSet<String>,
+        start: Option<usize>,
+        end: Option<usize>,
+        output: impl io::Write,
+    ) -> io::Result<()> {
+        match format {
+            FileType::Fasta => {
+                let mut writer = fasta::Writer::new(output);
+                for path in paths {
+                    Self::process_fasta(path, ids, &mut writer, start, end)
+                        .map_err(|e| at(path, e))?;
+                }
+                writer.flush()
+            }
+            FileType::Fastq => {
+                let mut writer = fastq::Writer::new(output);
+                for path in paths {
+                    Self::process_fastq(path, ids, &mut writer).map_err(|e| at(path, e))?;
+                }
+                writer.flush()
+            }
+            FileType::Gff => {
+                // The GFF adapter flushes on drop and cannot return its error.
+                let mut sink = CheckedWriter::new(output);
+                {
+                    let mut writer = gff::Writer::new(&mut sink, GffType::GFF3);
+                    for path in paths {
+                        Self::process_gff(path, ids, &mut writer).map_err(|e| at(path, e))?;
+                    }
+                }
+                sink.finish()
+            }
+            FileType::Unknown => unreachable!("input formats were checked before staging"),
+        }
     }
 
     /// Load sequence IDs from a file into a HashSet
@@ -164,7 +202,7 @@ impl ExtractSegment {
     fn process_fasta(
         path: &Path,
         ids: &HashSet<String>,
-        writer: &mut MultiFormatWriter<impl io::Write>,
+        writer: &mut fasta::Writer<impl io::Write>,
         start: Option<usize>,
         end: Option<usize>,
     ) -> io::Result<()> {
@@ -232,10 +270,10 @@ impl ExtractSegment {
                         &segment_seq,
                     );
 
-                    writer.fa.write_record(&segment_record)?;
+                    writer.write_record(&segment_record)?;
                 } else {
                     // Write the complete record if no positions specified
-                    writer.fa.write_record(&record)?;
+                    writer.write_record(&record)?;
                 }
             }
         }
@@ -246,7 +284,7 @@ impl ExtractSegment {
     fn process_gff(
         path: &Path,
         ids: &HashSet<String>,
-        writer: &mut MultiFormatWriter<impl io::Write>,
+        writer: &mut gff::Writer<impl io::Write>,
     ) -> io::Result<()> {
         let mut reader = gff::Reader::new(open_input(path)?, GffType::GFF3);
 
@@ -255,7 +293,7 @@ impl ExtractSegment {
 
             if let Some(id) = record.attributes().get("ID") {
                 if ids.contains(&Self::normalize_id(id)) {
-                    writer.gff.write(&record).map_err(csv_error)?;
+                    writer.write(&record).map_err(csv_error)?;
                 }
             }
         }
@@ -266,7 +304,7 @@ impl ExtractSegment {
     fn process_fastq(
         path: &Path,
         ids: &HashSet<String>,
-        writer: &mut MultiFormatWriter<impl io::Write>,
+        writer: &mut fastq::Writer<impl io::Write>,
     ) -> io::Result<()> {
         let reader = fastq::Reader::new(open_input(path)?);
 
@@ -274,7 +312,7 @@ impl ExtractSegment {
             let record = record.map_err(fastq_error)?;
 
             if ids.contains(&Self::normalize_id(record.id())) {
-                writer.fq.write_record(&record)?;
+                writer.write_record(&record)?;
             }
         }
         Ok(())
@@ -300,8 +338,11 @@ impl<W: io::Write> CheckedWriter<W> {
         result
     }
 
-    fn finish(self) -> io::Result<()> {
-        self.error.map_or(Ok(()), Err)
+    fn finish(mut self) -> io::Result<()> {
+        if let Some(error) = self.error {
+            return Err(error);
+        }
+        self.inner.flush()
     }
 }
 
@@ -492,8 +533,80 @@ impl ExtractExplain {
 
 #[cfg(test)]
 mod tests {
-    use super::CheckedWriter;
-    use std::io::{BufWriter, ErrorKind, Write};
+    use super::{CheckedWriter, ExtractSegment, FileType, StagedOutput};
+    use std::collections::HashSet;
+    use std::fs::{self, File};
+    use std::io::{self, BufWriter, ErrorKind, Write};
+
+    struct FaultWriter<'a> {
+        file: &'a mut File,
+        remaining: usize,
+        fail_flush: bool,
+    }
+
+    impl Write for FaultWriter<'_> {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if self.remaining == 0 {
+                return Err(io::Error::new(
+                    ErrorKind::BrokenPipe,
+                    "injected write error",
+                ));
+            }
+            let n = self.file.write(&buf[..buf.len().min(self.remaining)])?;
+            self.remaining -= n;
+            Ok(n)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            // Fail only once: a later successful flush must not hide this error.
+            if std::mem::take(&mut self.fail_flush) {
+                return Err(io::Error::other("injected flush error"));
+            }
+            self.file.flush()
+        }
+    }
+
+    fn assert_stage_failure(limit: usize, fail_flush: bool, expected: ErrorKind) {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("input.txt");
+        let out_dir = dir.path().join("out");
+        fs::create_dir(&out_dir).unwrap();
+        let output = out_dir.join("result.txt");
+        let ids = HashSet::from([String::from("item")]);
+
+        for (format, text) in [
+            (FileType::Fasta, ">item\n0123\n"),
+            (FileType::Fastq, "@item\n0123\n+\n!!!!\n"),
+            (FileType::Gff, "row\t.\tlabel\t1\t2\t.\t.\t.\tID=item\n"),
+        ] {
+            fs::write(&input, text).unwrap();
+            let result = StagedOutput::write(&output, |file| {
+                let sink = FaultWriter {
+                    file,
+                    remaining: limit,
+                    fail_flush,
+                };
+                let paths = std::slice::from_ref(&input);
+                let result = ExtractSegment::write_records(format, paths, &ids, None, None, sink);
+                assert!(file.metadata()?.len() > 0, "{format:?}");
+                result
+            })
+            .and_then(StagedOutput::publish);
+            assert_eq!(result.unwrap_err().kind(), expected, "{format:?}");
+            assert!(!output.exists(), "{format:?}");
+            assert_eq!(out_dir.read_dir().unwrap().count(), 0, "{format:?}");
+        }
+    }
+
+    #[test]
+    fn error_after_short_write_discards_staged_output() {
+        assert_stage_failure(2, false, ErrorKind::BrokenPipe);
+    }
+
+    #[test]
+    fn flush_only_error_discards_staged_output() {
+        assert_stage_failure(usize::MAX, true, ErrorKind::Other);
+    }
 
     #[test]
     fn buffered_drop_cannot_hide_a_short_write() {

@@ -102,7 +102,9 @@ struct ProcessCombineArgs {
 ///
 #[derive(Subcommand)]
 enum ExtractCmd {
-    #[command(about = "Select IDs (not patterns). Default output: id_extracted_segment.")]
+    #[command(
+        about = "Select IDs (not patterns) in input order. Use one format per output. Default output: id_extracted_segment."
+    )]
     Segment(ExtractSegmentArgs),
 
     #[command(about = "Extract from FASTA using GFF3 annotations.")]
