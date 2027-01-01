@@ -15,6 +15,12 @@ Download `release-kit` from the Actions run within 14 days. Extract the outer ZI
 3. Merge the reviewed commit into `main`. Create a new tag `vX.Y.Z` at that commit. The historical `v_0.1.0` does not set the new naming convention.
 4. A new tag runs the checks and prepares a **draft** only. Review both required archives, any included macOS archive, checksums, tag and notes before publishing the GitHub release by hand. Never move a tag or replace published files. Inspect any existing draft before retrying.
 
+## Check the Zenodo archive
+
+Before tagging, validate [CITATION.cff](CITATION.cff) against the new version. Check the author, MIT license and versioned links. Omit the previous commit, date and DOI if their replacements are unknown. Do not use a placeholder DOI.
+
+Publishing the GitHub release triggers the [Zenodo integration](https://help.zenodo.org/docs/vcs/enable-repository/). Check that the published archive matches this tag. Verify the version DOI before adding it to the citation file, README and versioned BibTeX in a follow-up commit. Use the concept DOI for the project as a whole. If archiving fails, check the integration before retrying. Do not move a tag, republish the release or upload a duplicate.
+
 ## Publish the crate separately
 
 Configure the `crates-io` GitHub environment with required reviewers and allow only `main`. On crates.io, register `bio-here/seq-here`, `publish.yml` and that environment as a [trusted publisher](https://crates.io/docs/trusted-publishing). Do not add a permanent registry key.
