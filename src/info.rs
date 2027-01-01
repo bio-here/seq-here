@@ -48,18 +48,8 @@ pub trait InfoOutput: InfoFetcher {
     fn try_by_println(paths: Vec<PathBuf>, args: Vec<String>) -> io::Result<()> {
         let text = Self::try_info(paths, args)?;
         #[cfg(feature = "cli")]
-        let table = format_table(text);
-        let mut out = io::stdout().lock();
-        #[cfg(feature = "cli")]
-        writeln!(out, "{table}")?;
-        #[cfg(not(feature = "cli"))]
-        {
-            out.write_all(text.as_bytes())?;
-            if !text.ends_with('\n') {
-                writeln!(out)?;
-            }
-        }
-        out.flush()
+        let text = format_table(text);
+        write_report(&text, &mut io::stdout().lock())
     }
     /// Calls [`Self::try_by_csv`] and reports errors to stderr.
     #[deprecated(since = "0.3.0", note = "use try_by_csv to handle errors")]
@@ -74,6 +64,15 @@ pub trait InfoOutput: InfoFetcher {
             "No CSV schema for this fetcher",
         ))
     }
+}
+
+/// Write and flush a rendered report. Plain text keeps any existing final LF.
+fn write_report(text: &str, out: &mut impl Write) -> io::Result<()> {
+    out.write_all(text.as_bytes())?;
+    if cfg!(feature = "cli") || !text.ends_with('\n') {
+        writeln!(out)?;
+    }
+    out.flush()
 }
 
 fn report<T: Default>(result: io::Result<T>) -> T {
