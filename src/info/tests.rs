@@ -4,7 +4,7 @@ use std::fs;
 // Synthetic table cells only. Use the same writer, flush and publication path
 // as the CLI and reopen the resulting file with a strict tabular reader.
 fn table<T: BuiltIn>(emit: impl FnOnce(&mut Report<'_, '_>) -> io::Result<()>) -> Vec<Vec<String>> {
-    let dir = tempfile::tempdir_in(concat!(env!("CARGO_MANIFEST_DIR"), "/target")).unwrap();
+    let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("info_fetch.csv");
     StagedOutput::write(&path, |file| write_csv(file, T::HEADER, emit))
         .unwrap()

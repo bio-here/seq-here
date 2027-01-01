@@ -48,7 +48,6 @@ fn copy_inputs<R: Read>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tempfile::tempdir_in;
 
     struct BrokenReader;
 
@@ -79,7 +78,7 @@ mod tests {
 
     #[test]
     fn read_write_and_final_flush_errors_discard_staged_bytes() {
-        let dir = tempdir_in(concat!(env!("CARGO_MANIFEST_DIR"), "/target")).unwrap();
+        let dir = tempfile::tempdir().unwrap();
         let output = dir.path().join("out");
         let inputs = [PathBuf::from("01.txt")];
         for failure in ["read failed", "write failed", "flush failed"] {

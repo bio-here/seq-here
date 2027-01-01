@@ -92,7 +92,7 @@ mod tests {
 
     #[test]
     fn destination_created_after_preflight_wins() {
-        let dir = tempfile::tempdir_in(concat!(env!("CARGO_MANIFEST_DIR"), "/target")).unwrap();
+        let dir = tempfile::tempdir().unwrap();
         let output = dir.path().join("target.txt");
         let staged = StagedOutput::write(&output, |f| f.write_all(b"01 staged")).unwrap();
         assert!(!output.exists());
