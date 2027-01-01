@@ -1,6 +1,6 @@
 use seq_here::extract::{ExtractExplain, ExtractSegment};
 use seq_here::process::ConvertCombine;
-use seq_here::utils::{self, MultiFormatWriter};
+use seq_here::utils::{self, FileType};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
@@ -236,6 +236,7 @@ fn library_combines_same_basenames_and_discards_partial_work() {
         combine(vec![a.clone()]).unwrap_err().kind(),
         ErrorKind::AlreadyExists
     );
+    #[expect(deprecated, reason = "the legacy wrapper must not overwrite output")]
     ConvertCombine::combine_all(vec![a.clone()], out.clone());
     assert_eq!(fs::read(&out).unwrap(), b"0201\r\n02");
 
@@ -250,20 +251,62 @@ fn library_helpers_and_legacy_calls_leave_existing_files_intact() {
     let path = tmp.path().join("nested/old.txt");
     utils::try_create_file_with_dir(&path).unwrap();
     fs::write(&path, "01 saved").unwrap();
-    assert!(utils::try_write_file(&path, "replacement").is_err());
-    assert!(utils::try_create_file_with_dir(&path).is_err());
-    assert!(MultiFormatWriter::new(&path).is_err());
-    utils::write_file(&path, "other");
-    utils::create_file_with_dir(&path);
-    ExtractSegment::extract_id(vec![path.clone()], "01".into(), path.clone(), None, None);
+    assert_eq!(
+        utils::try_write_file(&path, "replacement")
+            .unwrap_err()
+            .kind(),
+        ErrorKind::AlreadyExists
+    );
+    assert_eq!(
+        utils::try_create_file_with_dir(&path).unwrap_err().kind(),
+        ErrorKind::AlreadyExists
+    );
+    #[expect(
+        deprecated,
+        reason = "verify the old wrappers still refuse to overwrite"
+    )]
+    {
+        utils::write_file(&path, "other");
+        utils::create_file_with_dir(&path);
+        ExtractSegment::extract_id(vec![path.clone()], "01".into(), path.clone(), None, None);
+    }
     assert_eq!(fs::read(&path).unwrap(), b"01 saved");
-    let live = tmp.path().join("stream.txt");
-    drop(MultiFormatWriter::new(&live).unwrap());
-    assert!(live.is_file());
-    assert!(MultiFormatWriter::new(&live).is_err());
+    let empty = tmp.path().join("empty.txt");
+    utils::try_create_file_with_dir(&empty).unwrap();
+    assert_eq!(fs::read(&empty).unwrap(), b"");
+    assert_eq!(
+        utils::try_write_file(&empty, "replacement")
+            .unwrap_err()
+            .kind(),
+        ErrorKind::AlreadyExists
+    );
+    assert_eq!(fs::read(&empty).unwrap(), b"");
     let new = tmp.path().join("new.txt");
     utils::try_write_file(&new, "02 new").unwrap();
     assert_eq!(fs::read(new).unwrap(), b"02 new");
+}
+
+#[test]
+fn extension_names_and_supported_file_types_are_distinct() {
+    fn check_traits<T: std::fmt::Debug + Copy + Eq + std::hash::Hash>() {}
+    check_traits::<FileType>();
+    for (name, label, kind) in [
+        ("sample.FA", "fasta", FileType::Fasta),
+        ("sample.FasTq", "fastq", FileType::Fastq),
+        ("sample.gff3", "gff", FileType::Gff),
+        ("sample.GfF3", "gff", FileType::Gff),
+        ("sample.GTF", "gff", FileType::Unknown),
+        ("sample.BED", "bed", FileType::Unknown),
+        ("sample.Sam", "sam", FileType::Unknown),
+        ("sample.bAm", "bam", FileType::Unknown),
+    ] {
+        let path = Path::new(name).to_path_buf();
+        assert_eq!(utils::try_file_type_ext(&path).unwrap(), label, "{name}");
+        assert_eq!(FileType::infer_file_type(&path), kind, "{name}");
+    }
+    let path = Path::new("sample.pep").to_path_buf();
+    assert_eq!(FileType::infer_file_type(&path), FileType::Fasta);
+    assert!(utils::try_file_type_ext(&path).is_err());
 }
 
 #[test]

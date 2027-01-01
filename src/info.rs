@@ -17,38 +17,47 @@ use std::path::{Path, PathBuf};
 pub trait InfoFetcher {
     fn info(paths: Vec<PathBuf>, args: Vec<String>) -> String;
 
-    /// Existing third-party fetchers need only implement `info`.
+    /// The default wraps [`Self::info`] in `Ok` for existing text-only implementations.
+    /// Override this method to propagate errors. Do not call it from `info`
+    /// unless you also override it without calling back into `info`.
     fn try_info(paths: Vec<PathBuf>, args: Vec<String>) -> io::Result<String> {
         Ok(Self::info(paths, args))
     }
 }
 
-/// Output to stdout or to a new file in the current directory. The `by_*`
+/// Output to stdout or to a new file in the process working directory (CWD). The `by_*`
 /// compatibility methods report errors to stderr instead of returning them.
 pub trait InfoOutput: InfoFetcher {
+    /// Calls [`Self::try_by_file`] and reports errors to stderr.
+    #[deprecated(since = "0.3.0", note = "use try_by_file to handle errors")]
     fn by_file(paths: Vec<PathBuf>, args: Vec<String>) {
         report(Self::try_by_file(paths, args));
     }
-    /// Write the human report to `info_fetch.txt`.
+    /// Write the human report to a new `info_fetch.txt` in the CWD.
     fn try_by_file(paths: Vec<PathBuf>, args: Vec<String>) -> io::Result<()> {
         let path = PathBuf::from("info_fetch.txt");
         check_new(&path)?;
         utils::try_write_file(path, &Self::try_info(paths, args)?)
     }
+    /// Calls [`Self::try_by_println`] and reports errors to stderr.
+    #[deprecated(since = "0.3.0", note = "use try_by_println to handle errors")]
     fn by_println(paths: Vec<PathBuf>, args: Vec<String>) {
         report(Self::try_by_println(paths, args));
     }
+    /// Write the formatted report to stdout and flush it.
     fn try_by_println(paths: Vec<PathBuf>, args: Vec<String>) -> io::Result<()> {
         let table = format_table(Self::try_info(paths, args)?);
         let mut out = io::stdout().lock();
         writeln!(out, "{table}")?;
         out.flush()
     }
+    /// Calls [`Self::try_by_csv`] and reports errors to stderr.
+    #[deprecated(since = "0.3.0", note = "use try_by_csv to handle errors")]
     fn by_csv(paths: Vec<PathBuf>, args: Vec<String>) {
         report(Self::try_by_csv(paths, args));
     }
-    /// Write `info_fetch.csv`. A text-only third-party implementation must
-    /// opt in with its own schema; the default never passes off text as CSV.
+    /// Built-ins write a new `info_fetch.csv` in the CWD. Third-party fetchers
+    /// must provide their own schema; the default returns `Unsupported`.
     fn try_by_csv(_paths: Vec<PathBuf>, _args: Vec<String>) -> io::Result<()> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
@@ -159,6 +168,7 @@ fn write_csv(
 }
 
 /// CSV: `file,id,seq_type,description,length,gc_content` (one row per record).
+/// Sequence classification may warn on stderr without failing the report.
 pub struct InfoFa;
 impl BuiltIn for InfoFa {
     const HEADER: &'static [&'static str] = &[

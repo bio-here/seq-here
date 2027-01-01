@@ -2,7 +2,7 @@
 use seq_here::extract::{ExtractExplain, ExtractSegment};
 use seq_here::info::{InfoFa, InfoFetcher, InfoFq, InfoGff, InfoOutput};
 use seq_here::process::ConvertCombine;
-use seq_here::utils::{self, MultiFormatWriter};
+use seq_here::utils;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::{env, fs};
@@ -60,7 +60,9 @@ fn exercise_host() -> io::Result<()> {
     #[cfg(any(unix, windows))]
     {
         assert!(utils::try_file_type_ext(&invalid).is_err());
-        assert!(!utils::is_directory_path(&invalid));
+        #[expect(deprecated, reason = "check the old extension heuristic")]
+        let guessed_directory = utils::is_directory_path(&invalid);
+        assert!(!guessed_directory);
     }
     check(utils::try_write_file("saved", "02"), AlreadyExists, "saved");
     check(
@@ -69,10 +71,11 @@ fn exercise_host() -> io::Result<()> {
         "saved",
     );
     check(
-        MultiFormatWriter::new(&"saved".into()),
-        AlreadyExists,
-        "saved",
+        utils::try_write_file("absent/report", "02"),
+        NotFound,
+        "report",
     );
+    assert!(!Path::new("absent").exists());
     check(
         ConvertCombine::try_combine_all(missing(), "out".into()),
         NotFound,
@@ -113,6 +116,7 @@ fn exercise_host() -> io::Result<()> {
     );
     assert_eq!(Legacy::try_info(empty(), vec![])?, "human text only");
     assert!(InfoFa::info(missing(), vec![]).is_empty());
+    #[expect(deprecated, reason = "exercise the legacy reporting wrapper")]
     InfoFa::by_file(missing(), vec![]);
     assert!(!Path::new("info_fetch.csv").exists());
     assert!(!Path::new("info_fetch.txt").exists());

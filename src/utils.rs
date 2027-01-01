@@ -47,6 +47,7 @@ pub(crate) fn csv_error(e: csv::Error) -> io::Error {
 
 /// Enumeration of supported bioinformatics file types
 /// Used for file type detection and handling
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FileType {
     Fasta,   // FASTA sequence files (.fa, .fasta)
     Fastq,   // FASTQ sequence files (.fq, .fastq)
@@ -81,31 +82,10 @@ impl FileType {
 
 /// Multiple format file writer based on the `bio` crate.
 /// Provides a unified interface for writing different bioinformatics file formats.
-pub struct MultiFormatWriter<G: Write = File> {
-    pub fa: fasta::Writer<File>, // For writing FASTA format files
-    pub fq: fastq::Writer<File>, // For writing FASTQ format files
-    pub gff: gff::Writer<G>,     // For writing GFF/GTF format files
-}
-
-impl MultiFormatWriter {
-    /// Creates a new live output, not a staged file. The caller is responsible
-    /// for checking writes and flushing the selected writer.
-    ///
-    /// # Arguments
-    /// * `path` - PathBuf indicating where to create the output file
-    ///
-    /// # Returns
-    /// * `io::Result<Self>` - The writer instance or an IO error
-    pub fn new(path: &PathBuf) -> io::Result<Self> {
-        // This low-level API returns a live file. Make it visible only once
-        // every handle has been acquired successfully.
-        let temp = crate::output::new_temp(path)?;
-        let clone = || temp.as_file().try_clone().map_err(|e| at(path, e));
-        let writer = Self::from_file(clone()?, clone()?).map_err(|e| at(path, e))?;
-        temp.persist_noclobber(path)
-            .map_err(|e| at(path, e.error))?;
-        Ok(writer)
-    }
+pub(crate) struct MultiFormatWriter<G: Write = File> {
+    pub(crate) fa: fasta::Writer<File>, // For writing FASTA format files
+    pub(crate) fq: fastq::Writer<File>, // For writing FASTQ format files
+    pub(crate) gff: gff::Writer<G>,     // For writing GFF/GTF format files
 }
 
 impl<G: Write> MultiFormatWriter<G> {
@@ -118,7 +98,8 @@ impl<G: Write> MultiFormatWriter<G> {
     }
 }
 
-/// Determines file type based on file extension
+/// Map a filename extension to a format name, ignoring ASCII case.
+/// `gff`, `gff3` and `gtf` map to `gff`. This does not select a parser.
 ///
 /// # Arguments
 /// * `file` - Path to the file to analyze
@@ -140,13 +121,13 @@ pub fn try_file_type_ext(file: &Path) -> Result<String, Box<dyn std::error::Erro
         .extension()
         .and_then(|s| s.to_str())
         .ok_or_else(invalid)?;
-    match ext {
+    match ext.to_ascii_lowercase().as_str() {
         "fasta" | "fa" => Ok("fasta".to_string()), // FASTA sequence files
         "fastq" | "fq" => Ok("fastq".to_string()), // FASTQ sequence files
-        "gff" | "gtf" => Ok("gff".to_string()),    // Gene annotation files
-        "bed" => Ok("bed".to_string()),            // Browser Extensible Data format
-        "sam" => Ok("sam".to_string()),            // Sequence Alignment/Map format
-        "bam" => Ok("bam".to_string()),            // Binary version of SAM
+        "gff" | "gff3" | "gtf" => Ok("gff".to_string()),
+        "bed" => Ok("bed".to_string()), // Browser Extensible Data format
+        "sam" => Ok("sam".to_string()), // Sequence Alignment/Map format
+        "bam" => Ok("bam".to_string()), // Binary version of SAM
         _ => Err(invalid().into()),
     }
 }
@@ -155,6 +136,8 @@ pub fn try_file_type_ext(file: &Path) -> Result<String, Box<dyn std::error::Erro
 ///
 /// Uses a heuristic approach to check if the sequence conforms to DNA, RNA, or protein alphabets.
 /// In case of ambiguity, prioritizes DNA > RNA > Protein classification.
+/// Empty input and invalid characters encountered during classification may
+/// produce non-fatal diagnostics on stderr. This is not a validation pass.
 ///
 /// # Arguments
 /// * `seq` - Byte slice containing the sequence to analyze
@@ -264,11 +247,8 @@ fn only_one_true(a: bool, b: bool, c: bool) -> bool {
     (a as u8 + b as u8 + c as u8) == 1
 }
 
-/// Writes string content to a file at the specified path
-///
-/// # Arguments
-/// * `path` - Path where the file should be written
-/// * `content` - String content to write to the file
+/// Calls [`try_write_file`] and reports errors to stderr.
+#[deprecated(since = "0.3.0", note = "use try_write_file to handle errors")]
 pub fn write_file<P: AsRef<Path>>(path: P, content: &str) {
     if let Err(e) = try_write_file(path, content) {
         e_println("FILE", &e.to_string());
@@ -280,16 +260,12 @@ pub fn try_write_file<P: AsRef<Path>>(path: P, content: &str) -> io::Result<()> 
     StagedOutput::write(path.as_ref(), |file| file.write_all(content.as_bytes()))?.publish()
 }
 
-/// Determines if a path represents a directory
-///
-/// This function uses heuristics based on file extension to guess if the path
-/// is meant to be a directory rather than actually checking the filesystem.
-///
-/// # Arguments
-/// * `path` - PathBuf to analyze
-///
-/// # Returns
-/// * `bool` - True if the path likely represents a directory, false otherwise
+/// Guesses directory intent from a missing or empty extension only.
+/// This does not check the filesystem. Use [`Path::is_dir`] to check an existing path.
+#[deprecated(
+    since = "0.3.0",
+    note = "extension-based guess only; use Path::is_dir for a filesystem check"
+)]
 #[allow(
     clippy::ptr_arg,
     reason = "preserve the original public function signature"
@@ -298,10 +274,11 @@ pub fn is_directory_path(path: &PathBuf) -> bool {
     path.extension().is_none_or(|ext| ext.is_empty())
 }
 
-/// Creates an empty file and ensures its parent directories exist
-///
-/// # Arguments
-/// * `path` - Path where the file should be created
+/// Calls [`try_create_file_with_dir`] and reports errors to stderr.
+#[deprecated(
+    since = "0.3.0",
+    note = "use try_create_file_with_dir to handle errors"
+)]
 pub fn create_file_with_dir(path: &Path) {
     if let Err(e) = try_create_file_with_dir(path) {
         e_println("FILE", &e.to_string());

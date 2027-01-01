@@ -9,7 +9,7 @@ The published [0.2.0 release](https://github.com/bio-here/seq-here/releases/tag/
 
 Building this checkout requires Rust 1.87.0 or newer. Existing CLI binaries do not require a Rust toolchain.
 
-**Rust library migration (planned for 0.3.0):** This checkout uses Rust-Bio 4.x. The public `fa`, `fq` and `gff` fields of `MultiFormatWriter` now use its writer types. If you name these types directly, align your `bio` dependency with `seq-here` (tested with 4.2.2). Rust-Bio 2.x writers are distinct types. This change does not apply to the published 0.2.0 release.
+**Unreleased changes for Rust callers:** [Migrating from 0.2.0](#migrating-from-020) describes the API planned for 0.3.0. These changes are not in the published 0.2.0 package.
 
 Build from the repository root with stable Rust:
 
@@ -147,13 +147,54 @@ or `vec!["gtf".into()]` explicitly. The CLI supplies its own default.
 - `process::ConvertCombine::try_combine_all`, `extract::ExtractSegment::try_extract_id`
   / `try_extract_id_files`, `extract::ExtractExplain::try_extract`,
   `utils::try_write_file` and `utils::try_create_file_with_dir` return
-  `io::Result<()>`. Only the last helper creates missing parent directories.
-  `utils::try_file_type_ext` keeps its boxed error signature; missing, non-UTF-8
-  and unknown extensions return a boxed `io::Error` with `InvalidInput`.
-- Old unit-returning calls remain diagnostic wrappers; built-in `info` returns
-  an empty string on failure. Prefer `try_*` to handle failures. No file API
-  calls `error::e_exit`; that explicit process terminator is deprecated and
-  retained only for source compatibility.
+  `io::Result<()>`. `try_write_file` needs an existing parent directory.
+  `try_create_file_with_dir` creates missing parents and a new **empty file**.
+  Do not call it before `try_write_file` on the same path: the latter refuses
+  to overwrite the empty file. Batch output may create its own directory.
+- Built-in `info` logs errors and returns an empty string on failure. Use
+  `try_info` to distinguish errors from empty results. Existing third-party
+  implementations only need to implement `info`. To propagate failures,
+  override `try_info` as well: the default wraps `info` in `Ok`.
+- The built-in `try_by_file` and `try_by_csv` use `info_fetch.txt` and
+  `info_fetch.csv` in the process working directory. Concurrent callers may
+  compete for the same name. Avoid changing the process directory from a worker.
+
+## Migrating from 0.2.0
+
+These changes apply to the development checkout, not the [published 0.2.0 API](https://docs.rs/seq-here/0.2.0/seq_here/). This checkout uses Rust-Bio 4.x internally.
+
+- `utils::MultiFormatWriter` and its fields are no longer public. Its live-file
+  constructor was removed. There is no equivalent public multi-format writer.
+  For complete text, use `utils::try_write_file`. If your application requires
+  direct access to a specific writer, manage that dependency in the application.
+- `error::e_exit` was removed. Return errors to your caller and choose the exit
+  status in the application entry point.
+- The following calls still compile but are deprecated. Migrate before turning
+  deprecation warnings into errors. The nine `try_*` alternatives below return
+  `io::Result<()>`; propagate errors with `?` or handle them explicitly.
+
+| Old call | Replacement |
+| --- | --- |
+| `utils::write_file` | `utils::try_write_file` |
+| `utils::create_file_with_dir` | `utils::try_create_file_with_dir` |
+| `ConvertCombine::combine_all` | `ConvertCombine::try_combine_all` |
+| `ExtractSegment::extract_id` | `ExtractSegment::try_extract_id` |
+| `ExtractSegment::extract_id_files` | `ExtractSegment::try_extract_id_files` |
+| `ExtractExplain::extract` | `ExtractExplain::try_extract` |
+| `InfoOutput::by_file` | `InfoOutput::try_by_file` |
+| `InfoOutput::by_println` | `InfoOutput::try_by_println` |
+| `InfoOutput::by_csv` | `InfoOutput::try_by_csv` |
+| `utils::is_directory_path` | Use `Path::is_dir()` for an existing directory. For a new path, specify the intended kind instead of guessing from its extension. |
+
+`utils::try_file_type_ext` now ignores ASCII case. For example, `.FA` maps to
+`fasta`, and both `.gff3` and `.GFF3` map to `gff`. It checks names only.
+Missing, non-UTF-8 and unknown extensions still return a boxed `io::Error`
+with `InvalidInput`. `FileType::infer_file_type` keeps its original signature
+and recognition rules. For example, `.gtf` maps to the label `gff` in the
+first helper but remains `FileType::Unknown` in the second. A recognized label
+does not imply parser support.
+`utils::try_seq_type_seq` still returns a `String`, not a `Result`, and may
+write diagnostics to stderr.
 
 ## File safety and errors
 
@@ -167,9 +208,8 @@ not converted into file errors.
 High-level writers stage files beside the destination, check writes and flushes,
 then publish without replacement. A failed batch can leave a created directory
 or earlier **complete** files on a late publication conflict; it is not a single
-transaction. `utils::MultiFormatWriter::new` is a low-level exception: it returns
-`io::Result<Self>` and exposes a live new file, not a staged output. The caller
-owns subsequent writes and flushing.
+transaction. The empty-file helper creates a visible file immediately. Use it
+only when an empty file is the intended result.
 
 ## Cite seq-here
 

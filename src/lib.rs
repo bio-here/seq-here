@@ -1,6 +1,23 @@
 //! File operations for seq-here. Pass individual files in order. CLI directory
 //! expansion and default merge/extraction filenames are not library behavior.
-//! Use `try_*` to handle errors; old unit-returning methods log instead.
+//! Use fallible operations such as [`utils::try_write_file`] to handle I/O errors.
+//! The deprecated unit-returning wrappers log failures instead. A successful
+//! operation may still report warnings and skip individual items on stderr.
+//! The host application decides when to exit.
+//!
+//! # Migrating from 0.2.0
+//!
+//! The multi-format writer is now internal. There is no public drop-in replacement
+//! for its fields. The process exit helper has also been removed. The following
+//! imports must stay inaccessible to a consumer:
+//!
+//! ```compile_fail
+//! use seq_here::utils::MultiFormatWriter;
+//! ```
+//!
+//! ```compile_fail
+//! use seq_here::error::e_exit;
+//! ```
 //!
 //! # Ordinary files, including recovery after a conflict
 //!

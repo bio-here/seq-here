@@ -18,14 +18,8 @@ use std::{fs, io};
 pub struct ExtractSegment;
 
 impl ExtractSegment {
-    /// Extract sequences that match a single ID
-    ///
-    /// # Arguments
-    /// * `paths` - Input sequence files (FASTA, FASTQ, GFF)
-    /// * `id` - Sequence identifier to extract
-    /// * `output` - Output file path
-    /// * `start` - Optional start position (0-based) for the extracted segment
-    /// * `end` - Optional end position (0-based, exclusive) for the extracted segment
+    /// Calls [`Self::try_extract_id`] and reports errors to stderr.
+    #[deprecated(since = "0.3.0", note = "use try_extract_id to handle errors")]
     pub fn extract_id(
         paths: Vec<PathBuf>,
         id: String,
@@ -38,7 +32,17 @@ impl ExtractSegment {
         }
     }
 
-    /// Like [Self::extract_id], returning file errors instead of logging them.
+    /// Extract sequences that match a single ID
+    ///
+    /// # Arguments
+    /// * `paths` - Input sequence files (FASTA, FASTQ, GFF)
+    /// * `id` - Sequence identifier to extract
+    /// * `output` - Output file path
+    /// * `start` - Optional start position (0-based) for the extracted segment
+    /// * `end` - Optional end position (0-based, exclusive) for the extracted segment
+    ///
+    /// Only FASTA uses the range. Invalid ranges skip the affected record
+    /// with a non-fatal warning on stderr. No matches is not an error.
     pub fn try_extract_id(
         paths: Vec<PathBuf>,
         id: String,
@@ -50,14 +54,8 @@ impl ExtractSegment {
         Self::process_files_parallel(paths, &id_set, &output, start, end)
     }
 
-    /// Extract sequences matching IDs from a file
-    ///
-    /// # Arguments
-    /// * `paths` - Input sequence files (FASTA, FASTQ, GFF)
-    /// * `id_file` - File containing IDs to extract (one per line)
-    /// * `output` - Output file path
-    /// * `start` - Optional start position (0-based) for the extracted segment
-    /// * `end` - Optional end position (0-based, exclusive) for the extracted segment
+    /// Calls [`Self::try_extract_id_files`] and reports errors to stderr.
+    #[deprecated(since = "0.3.0", note = "use try_extract_id_files to handle errors")]
     pub fn extract_id_files(
         paths: Vec<PathBuf>,
         id_file: PathBuf,
@@ -70,7 +68,18 @@ impl ExtractSegment {
         }
     }
 
-    /// Read a UTF-8 ID list. Errors include the list or affected file path.
+    /// Extract sequences matching IDs from a file
+    ///
+    /// # Arguments
+    /// * `paths` - Input sequence files (FASTA, FASTQ, GFF)
+    /// * `id_file` - File containing IDs to extract (one per line)
+    /// * `output` - Output file path
+    /// * `start` - Optional start position (0-based) for the extracted segment
+    /// * `end` - Optional end position (0-based, exclusive) for the extracted segment
+    ///
+    /// The ID list must be UTF-8. Blank lines are ignored.
+    /// Only FASTA uses the range. Invalid ranges skip the affected record
+    /// with a non-fatal warning on stderr. No matches is not an error.
     pub fn try_extract_id_files(
         paths: Vec<PathBuf>,
         id_file: PathBuf,
@@ -313,13 +322,8 @@ impl<W: io::Write> io::Write for CheckedWriter<W> {
 pub struct ExtractExplain;
 
 impl ExtractExplain {
-    /// Extract annotated features from sequences
-    ///
-    /// # Arguments
-    /// * `seq_files` - FASTA files containing sequences
-    /// * `anno_files` - GFF files containing annotations
-    /// * `output` - Output directory for extracted features
-    /// * `feature_types` - Optional set of feature types to extract (e.g., "CDS", "gene")
+    /// Calls [`Self::try_extract`] and reports errors to stderr.
+    #[deprecated(since = "0.3.0", note = "use try_extract to handle errors")]
     pub fn extract(
         seq_files: Vec<PathBuf>,
         anno_files: Vec<PathBuf>,
@@ -331,8 +335,18 @@ impl ExtractExplain {
         }
     }
 
+    /// Extract annotated features from sequences
+    ///
+    /// # Arguments
+    /// * `seq_files` - FASTA files containing sequences
+    /// * `anno_files` - GFF files containing annotations
+    /// * `output` - Output directory for extracted features
+    /// * `feature_types` - Optional set of feature types to extract (e.g., "CDS", "gene")
+    ///
     /// Stage the batch before publishing. A late conflict can leave earlier
     /// completed files in the output directory. Annotation input is GFF3.
+    /// Annotations missing a matching sequence in a FASTA file are skipped
+    /// with a non-fatal warning on stderr. Invalid feature ranges return errors.
     pub fn try_extract(
         seq_files: Vec<PathBuf>,
         anno_files: Vec<PathBuf>,

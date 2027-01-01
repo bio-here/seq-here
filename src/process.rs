@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 pub struct ConvertCombine;
 
 impl ConvertCombine {
-    /// Compatibility entry point. Use `try_combine_all` to handle errors.
+    /// Calls [`Self::try_combine_all`], printing success to stdout or errors to stderr.
+    #[deprecated(since = "0.3.0", note = "use try_combine_all to handle errors")]
     pub fn combine_all(paths: Vec<PathBuf>, output: PathBuf) {
         match Self::try_combine_all(paths, output) {
             Ok(()) => ok_println("MERGE_COMPLETE", ""),
