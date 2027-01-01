@@ -70,7 +70,14 @@
 //!
 //! # Migrating from 0.2.0
 //!
-//! The multi-format writer is now internal. There is no public drop-in replacement
+//! `ExtractSegment` now requires a single input format per output file. Mixed
+//! formats return [`std::io::ErrorKind::InvalidInput`]. Pass each format
+//! separately with a new destination. Matches follow file order (including
+//! repeated paths) and record order. Selected GFF3 rows retain attribute key
+//! order, value order, duplicates, escapes and LF or CRLF. A missing final
+//! newline becomes LF. Comments and embedded FASTA are not selected.
+//!
+//! The multi-format writer was removed. There is no public drop-in replacement
 //! for its fields. The process exit helper has also been removed. Both imports
 //! below intentionally fail to compile. Use the fallible file APIs above and
 //! let your application decide when to exit.

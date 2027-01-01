@@ -13,7 +13,8 @@ Download `release-kit` from the Actions run within 14 days. Extract the outer ZI
 Keep the current development version until the release is approved. Before tagging:
 
 - [ ] Set the package version in `Cargo.toml` and the `seq-here` entry in `Cargo.lock` to `0.3.0`. Check `seq-here --version` from the release build.
-- [ ] Move the two development notes in `CHANGELOG.md` into a new first entry headed `## 0.3.0`. Keep the historical `## 0.2.0` entry intact. Review the breaking changes and the ten deprecations.
+- [ ] Move all development notes in `CHANGELOG.md` into a new first entry headed `## 0.3.0`. Keep the historical `## 0.2.0` entry intact. Review the single-format restriction, record order, other breaking changes and ten deprecations. Keep both 0.2.0 warnings visible to users of that version.
+- [ ] Check the GFF3 regressions in `tests/segment_io.rs` in CLI and library-only builds. Verify attribute key order, value order, duplicates and escapes. Check that literal quotes survive and that quoted fields spanning rows never publish a partial file.
 - [ ] Update the README release link, minimum Rust version, migration wording and citation. Replace the checkout-only dependency with `seq-here = { version = "0.3", default-features = false }`. Check the default CLI installation and both library modes. Test the versioned example against the registry after publishing the crate.
 - [ ] Check `CITATION.cff` as described below. Prepare matching English and Chinese guides, download links and BibTeX for the website. Switch public links only after the corresponding release is available.
 - [ ] Review the release rehearsal for the intended commit. Confirm the Windows and Linux results, the publishing dry run and the checksum list. The optional Mac archive can only come from the matching run.

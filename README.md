@@ -57,8 +57,24 @@ printf 'file,field,value,count\n' | cmp - info_fetch.csv
   input directories. Explicit files retain order and repeats. An empty file is
   valid; a list with no files after expansion is an error.
 - `process combine` concatenates bytes in that order without inserting separators
-  or changing line endings. `info` processes files in the same order. Directory
-  sorting does not guarantee record order in parallel multi-file extraction.
+  or changing line endings. `info` processes files in the same order.
+- In this development checkout, `extract segment` writes matches in input order,
+  including repeated paths. Within each file, matches retain record order.
+  Use one format per output: FASTA (`.fa`, `.fasta`, `.pep`), FASTQ (`.fq`,
+  `.fastq`) or GFF3 (`.gff`, `.gff3`). Extensions are case-insensitive.
+  Mixing formats, including through directory expansion, fails before staging
+  the result.
+- GFF3 selection in this checkout uses the first decoded `ID` value. As before,
+  matching stops at whitespace, `|` or `;` and ignores case. A missing ID does not
+  match. The planned `0.3.0` contract for `extract segment` and both
+  `ExtractSegment::try_*` methods preserves each selected row, including
+  attribute key order, value order, duplicates, escapes and LF or CRLF. A
+  final row without a newline gets LF so the next file starts on a new line.
+- This selects records, not whole documents. An initial UTF-8 BOM, empty lines
+  and lines starting with `#` are omitted. A standalone `##FASTA` ends the feature
+  section of that file. Every feature row, even an unmatched one, must have
+  nine tab-separated columns and parse as one record. Bare CR is rejected.
+  These checks are not a full GFF3 conformance test.
 - `process combine` and `extract segment` accept `-o, --output` as a **new file**
   (even without an extension) or **existing directory**. The parent must exist.
   The default names are `combined` and `id_extracted_segment` respectively, in
@@ -184,8 +200,18 @@ or `vec!["gtf".into()]` explicitly. The CLI supplies its own default.
 
 These changes apply to the development checkout, not the [published 0.2.0 API](https://docs.rs/seq-here/0.2.0/seq_here/). This checkout uses Rust-Bio 4.x internally.
 
-- `utils::MultiFormatWriter` and its fields are no longer public. Its live-file
-  constructor was removed. There is no equivalent public multi-format writer.
+- In 0.2.0, `extract segment` can silently drop all but the first value of a
+  GFF3 attribute, even with one input. Compare old results with the original
+  records, not with another run of 0.2.0. Separate output files per format
+  do not prevent this loss. See the [development CLI contract](#cli-contract).
+- In 0.2.0, `extract segment` can silently corrupt records when different
+  formats share an output. Verify past mixed-format results against separate
+  runs for each format. This issue does not affect `process combine`.
+  In this checkout, use a separate output for each format. Both
+  `ExtractSegment::try_extract_id` and `ExtractSegment::try_extract_id_files`
+  reject mixed inputs with `InvalidInput` instead of producing a mixed file.
+- `utils::MultiFormatWriter` and its fields were removed, along with its
+  constructor. There is no equivalent public multi-format writer.
   For complete text, use `utils::try_write_file`. If your application requires
   direct access to a specific writer, manage that dependency in the application.
 - `error::e_exit` was removed. Return errors to your caller and choose the exit
